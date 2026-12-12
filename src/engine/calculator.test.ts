@@ -1,0 +1,582 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  ARCHETYPE_LIST,
+  ARCHETYPES_BY_SECTOR,
+  createBlankProjectState,
+  createInitialProjectState,
+  FACILITY_ARCHETYPES,
+  SCENARIO_PRESETS,
+  USE_TYPE_SECTORS,
+} from '../data/archetypes';
+import {
+  MAX_SUBCATEGORIES_PER_DOMAIN,
+  REGULATORY_DOMAINS,
+  US_COMPLIANCE_LIBRARY,
+} from '../data/complianceLibrary';
+import { JURISDICTION_LIST, US_JURISDICTIONS } from '../data/jurisdictions';
+import { calculateProjectModel, formatArea } from './calculator';
+import {
+  compareJurisdictions,
+  filterComplianceStandards,
+  getReciprocalJurisdictions,
+  getStateBlueprintChecks,
+  getStateCloseoutGates,
+  getVisibleSubCategories,
+} from './complianceCrossRef';
+import {
+  applyLocalAhjPreset,
+  applyStateChangeWithLocalReset,
+  clearLocalJurisdiction,
+  resolveLocalJurisdiction,
+} from './localAhj';
+import { STATE_LOCAL_SUGGESTIONS } from '../data/localAhjProfiles';
+import { generateStandaloneHtml } from './standaloneExporter';
+
+test('includes all 50 US states, DC, and 5 US territories (56 jurisdictions) with full specialty code profiles', () => {
+  assert.equal(JURISDICTION_LIST.length, 56);
+  assert.ok(US_JURISDICTIONS.CA);
+  assert.ok(US_JURISDICTIONS.NY);
+  assert.ok(US_JURISDICTIONS.TX);
+  assert.ok(US_JURISDICTIONS.FL);
+  assert.ok(US_JURISDICTIONS.DC);
+  assert.ok(US_JURISDICTIONS.PR);
+  assert.ok(US_JURISDICTIONS.GU);
+  assert.ok(US_JURISDICTIONS.VI);
+  assert.ok(US_JURISDICTIONS.AS);
+  assert.ok(US_JURISDICTIONS.MP);
+
+  for (const j of JURISDICTION_LIST) {
+    assert.ok(j.buildingCodeFamily.length > 0, `${j.code} missing buildingCodeFamily`);
+    assert.ok(j.energyCode.length > 0, `${j.code} missing energyCode`);
+    assert.ok(j.energyRank >= 1 && j.energyRank <= 5, `${j.code} energyRank out of range`);
+    assert.ok(j.plumbingCode.length > 0, `${j.code} missing plumbingCode`);
+    assert.ok(j.accessibilityCode.length > 0, `${j.code} missing accessibilityCode`);
+    assert.ok(j.oshaRegime.length > 0, `${j.code} missing oshaRegime`);
+    assert.ok(j.stormwaterAuthority.length > 0, `${j.code} missing stormwaterAuthority`);
+    assert.ok(j.specialtyCodes.length > 0, `${j.code} missing specialtyCodes`);
+  }
+});
+
+test('regulatory compliance taxonomy has 15 primary domains with up to 15 dynamic sub-categories each and 100% standard backing', () => {
+  assert.equal(REGULATORY_DOMAINS.length, 15);
+  assert.equal(MAX_SUBCATEGORIES_PER_DOMAIN, 15);
+  let totalSubCategories = 0;
+
+  for (const domain of REGULATORY_DOMAINS) {
+    assert.ok(
+      domain.subCategories.length >= 5 && domain.subCategories.length <= MAX_SUBCATEGORIES_PER_DOMAIN,
+      `Domain ${domain.id} has ${domain.subCategories.length} sub-categories (expected 5..${MAX_SUBCATEGORIES_PER_DOMAIN})`
+    );
+    for (const sub of domain.subCategories) {
+      totalSubCategories++;
+      const backingStandards = US_COMPLIANCE_LIBRARY.filter(
+        (std) => std.domainId === domain.id && std.subCategoryId === sub.id
+      );
+      assert.ok(
+        backingStandards.length >= 1,
+        `Sub-category ${sub.id} (${sub.name}) has no backing standards`
+      );
+    }
+  }
+  assert.ok(totalSubCategories >= 140, `Expected expanded sub-categories >= 140, got ${totalSubCategories}`);
+});
+
+test('dynamic state-aware sub-categories surface full FBC 8th Ed volumes for Florida and CA/NY/IL volumes for their states', () => {
+  const dom01 = REGULATORY_DOMAINS.find((d) => d.id === 'DOM_01')!;
+  const flDom01Subs = getVisibleSubCategories(dom01, 'FL', 'STATE_ALL_TYPES');
+  const caDom01Subs = getVisibleSubCategories(dom01, 'CA', 'STATE_ALL_TYPES');
+  const allDom01Subs = getVisibleSubCategories(dom01, 'FL', 'ALL_US');
+
+  assert.ok(flDom01Subs.some((s) => s.id === 'DOM_01_6' && s.name.includes('FBC Building')));
+  assert.ok(flDom01Subs.some((s) => s.id === 'DOM_01_7' && s.name.includes('FBC Residential')));
+  assert.ok(!flDom01Subs.some((s) => s.id === 'DOM_01_8')); // CA Title 24 hidden in FL scope
+  assert.ok(caDom01Subs.some((s) => s.id === 'DOM_01_8' && s.name.includes('CA Title 24')));
+  assert.equal(allDom01Subs.length, dom01.subCategories.length);
+
+  // Florida STATE_ALL_TYPES must surface FBC across Building, Structural HVHZ, Fire, Mech, Plumb, Energy, Access, WMD, AHCA, Closeout
+  const flAllTypes = filterComplianceStandards({
+    stateCode: 'FL',
+    activeArchetypes: new Set(['Stadium_Arena']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_ALL_TYPES',
+    searchQuery: '',
+  });
+  const flCodes = flAllTypes.map((s) => `${s.code} ${s.subCategoryName}`).join(' | ');
+  assert.ok(flCodes.includes('Florida Building Code') && flCodes.includes('FBC Building'), 'Missing FBC 8th Ed Building');
+  assert.ok(flCodes.includes('HVHZ'), 'Missing FBC HVHZ / Miami-Dade NOA');
+  assert.ok(
+    flCodes.includes('Florida Fire Prevention Code') || flCodes.includes('FFPC'),
+    'Missing Florida Fire Prevention Code'
+  );
+  assert.ok(flCodes.includes('FBC Mechanical'), 'Missing FBC Mechanical');
+  assert.ok(flCodes.includes('FBC Plumbing'), 'Missing FBC Plumbing');
+  assert.ok(flCodes.includes('FBC Energy'), 'Missing FBC Energy Conservation');
+  assert.ok(flCodes.includes('FBC Accessibility'), 'Missing FBC Accessibility');
+  assert.ok(flCodes.includes('AHCA'), 'Missing FL AHCA in STATE_ALL_TYPES');
+  assert.ok(flCodes.includes('553.79') || flCodes.includes('Threshold'), 'Missing FL Threshold Building');
+  assert.ok(flCodes.includes('SB 4-D') || flCodes.includes('553.899'), 'Missing FL SB 4-D Milestone/SIRS');
+});
+
+test('jurisdiction cross-reference accurately identifies stricter, equivalent, and distinct regimes across US states', () => {
+  // CA vs TX: CA is stricter on Energy (Title 24 vs IECC 2015), OSHA (Cal/OSHA vs Fed), Stormwater; distinct plumbing (CPC/UPC vs IPC/UPC)
+  const caTx = compareJurisdictions('CA', 'TX');
+  assert.equal(caTx.rows.length, 8);
+  const energyRow = caTx.rows.find((r) => r.dimension.includes('Energy'))!;
+  assert.equal(energyRow.verdict, 'A_STRICTER');
+  const plumbRow = caTx.rows.find((r) => r.dimension.includes('Plumbing'))!;
+  assert.equal(plumbRow.verdict, 'DISTINCT_REGIME');
+
+  // OH vs PA: Both IPC plumbing, Federal OSHA
+  const ohPa = compareJurisdictions('OH', 'PA');
+  const ohPaPlumb = ohPa.rows.find((r) => r.dimension.includes('Plumbing'))!;
+  assert.equal(ohPaPlumb.verdict, 'SAME_EQUIVALENT');
+  const ohPaOsha = ohPa.rows.find((r) => r.dimension.includes('OSHA'))!;
+  assert.equal(ohPaOsha.verdict, 'SAME_EQUIVALENT');
+
+  // Reciprocal lookup for CA should satisfy many standard states
+  const caRecip = getReciprocalJurisdictions('CA');
+  assert.ok(caRecip.satisfiedByActive.length >= 30);
+
+  // State-scoped filtering: CA Title 24 appears in CA, not in TX; FL HVHZ appears in FL, not in CO
+  const caStds = filterComplianceStandards({
+    stateCode: 'CA',
+    activeArchetypes: new Set(['Healthcare_Hospital']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_PROGRAM',
+    searchQuery: '',
+  });
+  assert.ok(caStds.some((s) => s.subCategoryId === 'DOM_07_7')); // CA Title 24 Pt 6 Energy
+  assert.ok(caStds.some((s) => s.subCategoryId === 'DOM_12_7')); // CA HCAI/OSHPD
+  assert.ok(!caStds.some((s) => s.subCategoryId === 'DOM_02_6')); // FL HVHZ
+
+  const flStds = filterComplianceStandards({
+    stateCode: 'FL',
+    activeArchetypes: new Set(['Commercial_Office']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_PROGRAM',
+    searchQuery: '',
+  });
+  assert.ok(flStds.some((s) => s.subCategoryId === 'DOM_02_6')); // FL HVHZ
+  assert.ok(!flStds.some((s) => s.subCategoryId === 'DOM_07_7')); // CA Title 24 Energy
+});
+
+test('active state specialty blueprint checks and closeout gates sync into calculator readiness percentages', () => {
+  const flBpChecks = getStateBlueprintChecks('FL');
+  const flCloseoutGates = getStateCloseoutGates('FL');
+  assert.ok(flBpChecks.length >= 5);
+  assert.ok(flCloseoutGates.length >= 4);
+  assert.ok(flBpChecks.some((c) => c.codeRef.includes('FBC') || c.label.includes('FBC')));
+  assert.ok(flCloseoutGates.some((g) => g.codeRef.includes('FBC') || g.label.includes('Florida')));
+
+  const base = createBlankProjectState('FL');
+  const m0 = calculateProjectModel(base);
+  assert.equal(m0.sheetChecklistPct, 0);
+  assert.equal(m0.turnoverReadinessPct, 0);
+
+  const updated = {
+    ...base,
+    sheetChecks: { [flBpChecks[0].checkKey]: true },
+    closeoutChecks: { [flCloseoutGates[0].checkKey]: true },
+  };
+  const m1 = calculateProjectModel(updated);
+  assert.ok(m1.sheetChecklistPct > 0);
+  assert.ok(m1.turnoverReadinessPct > 0);
+});
+
+test('supports up to 10 building/infrastructure use types and updates CSI divisions dynamically', () => {
+  const stadiumState = createInitialProjectState();
+  assert.equal(stadiumState.useTypes.length, 10);
+
+  const stadiumModel = calculateProjectModel(stadiumState);
+  assert.ok(stadiumModel.totalGSF > 1000000);
+  // Stadium projects allocate significant long-span structural steel (Div 05) and special structures (Div 13)
+  assert.ok(stadiumModel.csiTotalsMap.d05 > stadiumModel.csiTotalsMap.d06);
+  assert.ok(stadiumModel.csiTotalsMap.d13 > 0);
+
+  // Apply Single-Family Custom Home preset -> Wood framing (Div 06) exceeds Structural Steel (Div 05)
+  const homePreset = SCENARIO_PRESETS.find((p) => p.key === 'HOME')!;
+  const homeState = homePreset.apply(stadiumState);
+  const homeModel = calculateProjectModel(homeState);
+  assert.ok(homeModel.csiTotalsMap.d06 > homeModel.csiTotalsMap.d05);
+
+  // Apply Bridge preset -> Transportation/Bridge (Div 34) & Concrete (Div 03) dominate
+  const bridgePreset = SCENARIO_PRESETS.find((p) => p.key === 'BRIDGE')!;
+  const bridgeState = bridgePreset.apply(stadiumState);
+  const bridgeModel = calculateProjectModel(bridgeState);
+  assert.ok(bridgeModel.csiTotalsMap.d34 > 0);
+  assert.ok(bridgeModel.csiTotalsMap.d03 > bridgeModel.csiTotalsMap.d09);
+});
+
+test('state cost index and prevailing labor scale construction budgets accurately', () => {
+  const baseTx = createInitialProjectState();
+  baseTx.stateCode = 'TX';
+  const txModel = calculateProjectModel(baseTx);
+
+  const highCostCa = { ...baseTx, stateCode: 'CA' };
+  const caModel = calculateProjectModel(highCostCa);
+
+  assert.ok(caModel.blendedLocationFactor > txModel.blendedLocationFactor);
+  assert.ok(caModel.totalHardCost > txModel.totalHardCost);
+});
+
+test('24-month projection models occupancy ramp, Year-2 escalation, and post-warranty maintenance step-up', () => {
+  const state = createInitialProjectState();
+  const model = calculateProjectModel(state);
+
+  assert.equal(model.months24.length, 24);
+  const m1 = model.months24[0];
+  const m12 = model.months24[11];
+  const m13 = model.months24[12];
+  const m24 = model.months24[23];
+
+  assert.ok(m12.blendedOccupancyPct >= m1.blendedOccupancyPct);
+  assert.ok(m24.effectiveGrossIncome >= m1.effectiveGrossIncome);
+  // Month 13 applies post-warranty maintenance step-up + Year 2 OpEx escalation
+  assert.ok(m13.maintenanceCost > m12.maintenanceCost);
+  assert.equal(
+    Math.round(model.twoYearCumulativeNOI),
+    Math.round(model.year1Summary.noi + model.year2Summary.noi)
+  );
+});
+
+test('generates valid self-contained standalone HTML with embedded project state and datasets', () => {
+  const state = createInitialProjectState();
+  const html = generateStandaloneHtml(state);
+  assert.ok(html.startsWith('<!DOCTYPE html>'));
+  assert.ok(html.includes('Meridian AEECDFM Standalone'));
+  assert.ok(html.includes('clearAll()'));
+  assert.ok(html.includes('Puerto Rico'));
+  assert.ok(html.includes('Stadium_Arena'));
+  assert.ok(html.includes('Specialty Overlays'));
+  assert.equal(formatArea(1000, 'Metric'), '93 m²');
+});
+
+test('createBlankProjectState clears all project data cleanly with zero NaN values and accepts custom inputs', () => {
+  const blank = createBlankProjectState('CO');
+  assert.equal(blank.stateCode, 'CO');
+  assert.equal(blank.projectName, '');
+  assert.equal(blank.lotAreaSF, 0);
+  assert.equal(blank.redlines.length, 0);
+  assert.equal(blank.bids.length, 0);
+  assert.equal(blank.changeOrders.length, 0);
+
+  const blankModel = calculateProjectModel(blank);
+  assert.equal(blankModel.activeSlots.length, 0);
+  assert.equal(blankModel.totalGSF, 0);
+  assert.equal(blankModel.totalHardCost, 0);
+  assert.equal(blankModel.totalDevelopmentCost, 0);
+  assert.equal(blankModel.year2Summary.noi, 0);
+  assert.equal(blankModel.year2DSCR, 0);
+  assert.equal(blankModel.peakStormwaterCFS, 0);
+  assert.ok(Number.isFinite(blankModel.stabilizedYieldOnCostPct));
+  assert.ok(Number.isFinite(blankModel.impliedStabilizedValue));
+
+  // Enter custom project data into Slot 1
+  blank.projectName = 'Austin Medical Pavilion';
+  blank.lotAreaSF = 120000;
+  blank.imperviousPct = 65;
+  blank.useTypes[0] = {
+    ...blank.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 85000,
+    customCostSF: 410,
+    customRevRateSF: 58,
+  };
+  const customModel = calculateProjectModel(blank);
+  assert.equal(customModel.activeSlots.length, 1);
+  assert.equal(customModel.totalGSF, 85000);
+  assert.ok(customModel.totalHardCost > 0);
+  assert.ok(customModel.year2Summary.noi > 0);
+  assert.ok(customModel.peakStormwaterCFS > 0);
+});
+
+test('expanded 40 inclusive Use Types are cleanly categorized across all 8 sectors with complete identification metadata and unique shortCodes', () => {
+  assert.equal(USE_TYPE_SECTORS.length, 8);
+  assert.equal(ARCHETYPE_LIST.length, 40);
+  assert.equal(Object.keys(FACILITY_ARCHETYPES).length, 40);
+
+  // Verify the 5 newly added inclusive everyday archetypes exist
+  assert.ok(FACILITY_ARCHETYPES.Tenant_Improvement_Renovation);
+  assert.ok(FACILITY_ARCHETYPES.Auto_Service_Dealership);
+  assert.ok(FACILITY_ARCHETYPES.Agri_ControlledEnv_Barn);
+  assert.ok(FACILITY_ARCHETYPES.Childcare_EarlyEd);
+  assert.ok(FACILITY_ARCHETYPES.Religious_Community_Center);
+
+  const seenShortCodes = new Set<string>();
+  for (const sec of USE_TYPE_SECTORS) {
+    const bucket = ARCHETYPES_BY_SECTOR[sec.id];
+    assert.ok(bucket.length >= 3, `Sector ${sec.id} should have at least 3 use types`);
+  }
+
+  for (const arch of ARCHETYPE_LIST) {
+    assert.ok(!seenShortCodes.has(arch.shortCode), `Duplicate shortCode: ${arch.shortCode}`);
+    seenShortCodes.add(arch.shortCode);
+    assert.ok(arch.summary.length > 20, `${arch.key} missing technical summary`);
+    assert.ok(arch.ibcGroup.length > 0, `${arch.key} missing ibcGroup`);
+    assert.ok(arch.recommendedConstructionType.length > 0, `${arch.key} missing recommendedConstructionType`);
+    assert.ok(arch.programUnitLabel.length > 0, `${arch.key} missing programUnitLabel`);
+    assert.ok(arch.sfPerProgramUnit > 0, `${arch.key} invalid sfPerProgramUnit`);
+    assert.ok(arch.baseCostSF > 0, `${arch.key} invalid baseCostSF`);
+    assert.ok(arch.electricalWattsPerSF > 0, `${arch.key} invalid electricalWattsPerSF`);
+    const weightSum = Object.values(arch.weights).reduce((a, b) => a + b, 0);
+    assert.ok(weightSum > 80, `${arch.key} CSI weights sum too low: ${weightSum}`);
+  }
+});
+
+test('Use Type selection dynamically drives MEP cooling tonnage, peak electrical kVA, program unit yield, custom labels, and OpEx/Maint overrides', () => {
+  const dcState = createBlankProjectState('TX');
+  dcState.useTypes[0] = {
+    ...dcState.useTypes[0],
+    active: true,
+    type: 'Data_Center',
+    customLabel: 'Hall A — AI Compute Cluster',
+    gsf: 100000,
+  };
+  const dcModel = calculateProjectModel(dcState);
+
+  const warehouseState = createBlankProjectState('TX');
+  warehouseState.useTypes[0] = {
+    ...warehouseState.useTypes[0],
+    active: true,
+    type: 'Industrial_Mfg',
+    gsf: 100000,
+  };
+  const warehouseModel = calculateProjectModel(warehouseState);
+
+  assert.equal(dcModel.activeSlots[0].displayLabel, 'Hall A — AI Compute Cluster');
+  assert.ok(dcModel.activeSlots[0].estimatedProgramUnits > 1000); // ~1,176 Server Racks
+  // Data center requires dramatically higher cooling tons and electrical kVA per SF than warehouse
+  assert.ok(dcModel.coolingTons > warehouseModel.coolingTons * 10);
+  assert.ok(dcModel.peakElectricalKVA > warehouseModel.peakElectricalKVA * 10);
+
+  // Verify customOpExSF and customMaintSF overrides reduce NOI deterministically
+  const higherOpsState = {
+    ...dcState,
+    useTypes: dcState.useTypes.map((u, idx) =>
+      idx === 0 ? { ...u, customOpExSF: 65, customMaintSF: 35 } : u
+    ),
+  };
+  const higherOpsModel = calculateProjectModel(higherOpsState);
+  assert.ok(higherOpsModel.year2Summary.noi < dcModel.year2Summary.noi);
+});
+
+test('newly added specialized Use Types inherit parent compliance standards in STATE_PROGRAM scope', () => {
+  // Medical_Office_ASC has complianceParentKey = 'Healthcare_Hospital', so CA HCAI/OSHPD (DOM_12_7) applies
+  const caMobStds = filterComplianceStandards({
+    stateCode: 'CA',
+    activeArchetypes: new Set(['Medical_Office_ASC']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_PROGRAM',
+    searchQuery: '',
+  });
+  assert.ok(
+    caMobStds.some((s) => s.subCategoryId === 'DOM_12_7'),
+    'Medical_Office_ASC should inherit Healthcare_Hospital compliance rules such as CA HCAI/OSHPD'
+  );
+});
+
+test('deep 56-jurisdiction code reference audit validates state scopes, OSHA private-sector plans, and archetype mappings', () => {
+  // 1. All 56 jurisdictions have local county/city autocomplete metadata
+  for (const j of JURISDICTION_LIST) {
+    assert.ok(STATE_LOCAL_SUGGESTIONS[j.code], `Missing STATE_LOCAL_SUGGESTIONS for ${j.code}`);
+    assert.ok(STATE_LOCAL_SUGGESTIONS[j.code].counties.length >= 1);
+    assert.ok(STATE_LOCAL_SUGGESTIONS[j.code].cities.length >= 1);
+  }
+  assert.equal(STATE_LOCAL_SUGGESTIONS.LA.countyTerm, 'Parish');
+  assert.equal(STATE_LOCAL_SUGGESTIONS.AK.countyTerm, 'Borough');
+  assert.equal(STATE_LOCAL_SUGGESTIONS.PR.countyTerm, 'Municipio');
+
+  // 2. Every stateScope in domains and standards references valid US_JURISDICTIONS keys,
+  // and every applicableArchetypes item references valid FACILITY_ARCHETYPES keys
+  for (const dom of REGULATORY_DOMAINS) {
+    for (const sub of dom.subCategories) {
+      if (sub.stateScope) {
+        for (const sc of sub.stateScope) {
+          assert.ok(US_JURISDICTIONS[sc], `Invalid state code ${sc} on subCategory ${sub.id}`);
+        }
+      }
+    }
+  }
+  for (const std of US_COMPLIANCE_LIBRARY) {
+    if (std.stateScope) {
+      for (const sc of std.stateScope) {
+        assert.ok(US_JURISDICTIONS[sc], `Invalid state code ${sc} on standard ${std.id}`);
+      }
+    }
+    if (std.applicableArchetypes) {
+      for (const ak of std.applicableArchetypes) {
+        assert.ok(FACILITY_ARCHETYPES[ak], `Invalid archetype ${ak} on standard ${std.id}`);
+      }
+    }
+  }
+
+  // 3. Exact 22 private-sector OSHA State Plans (21 states + PR); USVI private construction is Federal OSHA
+  const wisHaStd = US_COMPLIANCE_LIBRARY.find((s) => s.id === 'D14-8-WISHA')!;
+  const fedOshaStd = US_COMPLIANCE_LIBRARY.find((s) => s.id === 'D14-9-FL-FEDOSHA')!;
+  assert.ok(!wisHaStd.stateScope!.includes('VI'), 'USVI private construction must not be in State-Plan OSHA');
+  assert.ok(fedOshaStd.stateScope!.includes('VI'), 'USVI private construction must be in Federal OSHA');
+  assert.ok(US_JURISDICTIONS.VI.oshaRegime.startsWith('Federal OSHA'));
+
+  // 4. Key code edition & archetype fixes
+  assert.ok(US_JURISDICTIONS.CA.adoptedCode.includes('2025 CA Title 24'));
+  assert.equal(US_JURISDICTIONS.IL.enforcementModel, 'Statewide Min / Local Amend');
+  const fhaStd = US_COMPLIANCE_LIBRARY.find((s) => s.id === 'D08-4-FHA')!;
+  assert.ok(!fhaStd.applicableArchetypes!.includes('Retail_Hospitality'));
+  assert.ok(fhaStd.applicableArchetypes!.includes('Residential_HighRise_Condo'));
+  const icc500 = US_COMPLIANCE_LIBRARY.find((s) => s.id === 'D02-10-ICC500')!;
+  assert.ok(icc500.applicableArchetypes!.includes('Childcare_EarlyEd'));
+  assert.ok(icc500.applicableArchetypes!.includes('Public_Safety_Essential'));
+});
+
+test('smart County and City AHJ resolution adapts costs, taxes, wind/plumbing, and metro-only overlays without breaking on custom inputs', () => {
+  // 1. Blank county/city equals exact state baseline
+  const baseFl = createBlankProjectState('FL');
+  baseFl.useTypes[0] = { ...baseFl.useTypes[0], active: true, type: 'Commercial_Office', gsf: 50000 };
+  const baseFlModel = calculateProjectModel(baseFl);
+  assert.equal(baseFlModel.localContext.hasLocalInput, false);
+  assert.equal(baseFlModel.localContext.effectiveCci, US_JURISDICTIONS.FL.cci);
+  assert.equal(baseFlModel.localContext.effectiveTaxPct, US_JURISDICTIONS.FL.tax);
+
+  // 2. Miami-Dade HVHZ preset vs Orlando Non-HVHZ
+  const miamiState = applyLocalAhjPreset(baseFl, 'FL-MIAMI-DADE');
+  const miamiModel = calculateProjectModel(miamiState);
+  assert.equal(miamiModel.localContext.effectiveWindMph, 175);
+  assert.equal(miamiModel.localContext.effectiveTaxPct, 7.0);
+  assert.ok(miamiModel.totalHardCost > baseFlModel.totalHardCost);
+
+  const orlandoState = applyLocalAhjPreset(baseFl, 'FL-ORLANDO-ORANGE');
+  const orlandoModel = calculateProjectModel(orlandoState);
+  assert.equal(orlandoModel.localContext.effectiveWindMph, 135);
+  assert.ok(orlandoModel.localContext.adaptationSummary.includes('Non-HVHZ'));
+
+  // 3. NY metro-only overlay filtering: NYC keeps FDNY/LL97/DOB NOW; Buffalo suppresses them in Active State scope
+  const nycState = applyLocalAhjPreset(createBlankProjectState('NY'), 'NY-NYC');
+  const nycCtx = resolveLocalJurisdiction(nycState);
+  const nycStds = filterComplianceStandards({
+    stateCode: 'NY',
+    activeArchetypes: new Set(['Commercial_Office']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_ALL_TYPES',
+    searchQuery: '',
+    localContext: nycCtx,
+  });
+  assert.ok(nycStds.some((s) => s.id === 'D07-8-NYC-LL97'));
+  assert.ok(nycStds.some((s) => s.id === 'D03-8-FDNY'));
+
+  const buffaloState = { ...createBlankProjectState('NY'), countyName: 'Erie', cityName: 'Buffalo' };
+  const buffaloCtx = resolveLocalJurisdiction(buffaloState);
+  const buffaloStds = filterComplianceStandards({
+    stateCode: 'NY',
+    activeArchetypes: new Set(['Commercial_Office']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'STATE_ALL_TYPES',
+    searchQuery: '',
+    localContext: buffaloCtx,
+  });
+  assert.ok(!buffaloStds.some((s) => s.id === 'D07-8-NYC-LL97'), 'LL97 must be suppressed in Buffalo');
+  assert.ok(!buffaloStds.some((s) => s.id === 'D03-8-FDNY'), 'FDNY must be suppressed in Buffalo');
+  assert.ok(buffaloStds.some((s) => s.id === 'D07-9-NYS-ENERGY'), 'NYS Energy Code remains active in Buffalo');
+
+  // ALL_US scope always exposes all standards even when a non-NYC city is active
+  const allUsFromBuffalo = filterComplianceStandards({
+    stateCode: 'NY',
+    activeArchetypes: new Set(['Commercial_Office']),
+    domainId: 'ALL',
+    subCategoryId: 'ALL',
+    phaseFilter: 'ALL',
+    roleFilter: 'ALL',
+    scopeMode: 'ALL_US',
+    searchQuery: '',
+    localContext: buffaloCtx,
+  });
+  assert.ok(allUsFromBuffalo.some((s) => s.id === 'D07-8-NYC-LL97'));
+
+  // 4. IL: Springfield suppresses Chicago Title 14E conduit; TX: Houston UPC vs Dallas IPC vs unlisted custom city Round Rock
+  const springfieldCtx = resolveLocalJurisdiction({
+    ...createBlankProjectState('IL'),
+    cityName: 'Springfield',
+    countyName: 'Sangamon',
+  });
+  assert.ok(springfieldCtx.excludedMetroTags.has('CHICAGO'));
+
+  const houstonCtx = resolveLocalJurisdiction({
+    ...createBlankProjectState('TX'),
+    cityName: 'Houston',
+  });
+  assert.ok(houstonCtx.resolvedPlumbing.includes('UPC'));
+  assert.ok(houstonCtx.excludedMetroTags.has('TX_WPI8'));
+
+  const galvestonCtx = resolveLocalJurisdiction({
+    ...createBlankProjectState('TX'),
+    countyName: 'Galveston County',
+  });
+  assert.ok(!galvestonCtx.excludedMetroTags.has('TX_WPI8'));
+  assert.equal(galvestonCtx.effectiveWindMph, 150);
+
+  // Arbitrary unlisted custom county/city with punctuation/HTML characters never breaks calculator or standalone HTML
+  const customTx = {
+    ...createBlankProjectState('TX'),
+    projectName: 'O\'Connor & Sons <TI Fit-Out> "Suite 400"',
+    countyName: 'Williamson County',
+    cityName: 'Round Rock / Pflugerville "<North>"',
+    localCciAdjPct: -2.5,
+    localTaxAddPct: 2.0,
+  };
+  customTx.useTypes[0] = {
+    ...customTx.useTypes[0],
+    active: true,
+    type: 'Tenant_Improvement_Renovation',
+    gsf: 18500,
+  };
+  const customModel = calculateProjectModel(customTx);
+  assert.equal(customModel.localContext.isCustomUnlistedAhj, true);
+  assert.equal(customModel.localContext.effectiveTaxPct, 8.25);
+  assert.ok(Number.isFinite(customModel.totalDevelopmentCost) && customModel.totalDevelopmentCost > 0);
+
+  const exportedHtml = generateStandaloneHtml(customTx);
+  assert.ok(!exportedHtml.includes('Multi-Use'));
+  assert.ok(exportedHtml.includes('Project Program &amp; Building / Site Use Types'));
+
+  // 5. Switching states resets county/city cleanly so cross-state stale combos never persist
+  const switchedToCa = applyStateChangeWithLocalReset(customTx, 'CA');
+  assert.equal(switchedToCa.stateCode, 'CA');
+  assert.equal(switchedToCa.countyName, '');
+  assert.equal(switchedToCa.cityName, '');
+  assert.equal(switchedToCa.localCciAdjPct, 0);
+  assert.equal(switchedToCa.localTaxAddPct, 0);
+
+  // Clear helper also resets cleanly
+  const cleared = clearLocalJurisdiction(miamiState);
+  assert.equal(cleared.countyName, '');
+  assert.equal(cleared.cityName, '');
+
+  // Inclusive presets TI_FITOUT and COMMUNITY_CHILDCARE load and compute cleanly
+  const tiPreset = SCENARIO_PRESETS.find((p) => p.key === 'TI_FITOUT')!;
+  const ccPreset = SCENARIO_PRESETS.find((p) => p.key === 'COMMUNITY_CHILDCARE')!;
+  assert.ok(tiPreset && ccPreset);
+  const tiModel = calculateProjectModel(tiPreset.apply(createInitialProjectState()));
+  const ccModel = calculateProjectModel(ccPreset.apply(createInitialProjectState()));
+  assert.equal(tiModel.activeSlots.length, 1);
+  assert.equal(ccModel.activeSlots.length, 2);
+  assert.ok(tiModel.totalHardCost > 0 && ccModel.totalHardCost > 0);
+});

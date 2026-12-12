@@ -1,0 +1,313 @@
+import { RotateCcw } from 'lucide-react';
+import React from 'react';
+import {
+  ComputedProjectModel,
+  formatCurrencyFull,
+} from '../../engine/calculator';
+import { CSIDivisionKey, ProjectState, RoleId } from '../../types/project';
+
+interface EstimatingTabProps {
+  state: ProjectState;
+  model: ComputedProjectModel;
+  roleFilter: RoleId;
+  onUpdateState: <K extends keyof ProjectState>(key: K, value: ProjectState[K]) => void;
+}
+
+export const EstimatingTab: React.FC<EstimatingTabProps> = ({
+  state,
+  model,
+  roleFilter,
+  onUpdateState,
+}) => {
+  const visibleDivisions =
+    roleFilter === 'ALL' || roleFilter === 'EST' || roleFilter === 'FIN' || roleFilter === 'GC'
+      ? model.csiResults
+      : model.csiResults.filter((d) => d.ownerRole === roleFilter || d.subtotal > 0);
+
+  const handleMultiplierChange = (key: CSIDivisionKey, value: number) => {
+    onUpdateState('csiUserMultipliers', {
+      ...state.csiUserMultipliers,
+      [key]: Math.max(0, value),
+    });
+  };
+
+  const resetMultipliers = () => {
+    onUpdateState('csiUserMultipliers', {});
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Global Estimating & Industry Markup Parameters */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Customizable Estimating Markups, Contingencies & Soft Cost Parameters
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              State Blended Cost Multiplier ({state.stateCode}):{' '}
+              <span className="font-mono font-semibold">
+                {model.blendedLocationFactor.toFixed(3)}x
+              </span>{' '}
+              · Material Sales Tax:{' '}
+              <span className="font-mono font-semibold">{model.jurisdiction.tax}%</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetMultipliers}
+            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 self-start"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Division Multipliers</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {[
+            { key: 'gcConditionsPct', label: 'General Conditions (%)' },
+            { key: 'gcFeePct', label: 'GC Overhead & Fee (%)' },
+            { key: 'insuranceBondPct', label: 'Insurance & Bonding (%)' },
+            { key: 'designContingencyPct', label: 'Design Contingency (%)' },
+            { key: 'constContingencyPct', label: 'Const. Contingency (%)' },
+            { key: 'ownerContingencyPct', label: 'Owner Contingency (%)' },
+            { key: 'escalationPct', label: 'Material Escalation (%)' },
+            { key: 'aeFeePct', label: 'A&E Design Fees (%)' },
+            { key: 'permitsInspectionPct', label: 'Permits & Cx/Testing (%)' },
+            { key: 'developerFeePct', label: 'Developer Mgmt Fee (%)' },
+          ].map((item) => {
+            const k = item.key as keyof ProjectState;
+            return (
+              <div key={item.key}>
+                <label
+                  htmlFor={`est-${item.key}`}
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 truncate"
+                >
+                  {item.label}
+                </label>
+                <input
+                  id={`est-${item.key}`}
+                  type="number"
+                  step={0.25}
+                  min={0}
+                  value={Number(state[k])}
+                  onChange={(e) =>
+                    onUpdateState(k, Math.max(0, Number(e.target.value) || 0) as never)
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* CSI MasterFormat Divisions 01-48 Table */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            CSI MasterFormat Divisions 01–48 Cost Model (Weighted by Active Facility Types)
+          </h2>
+          <span className="text-xs font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+            Direct Subtotal: {formatCurrencyFull(model.directTradeSubtotal)}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <th className="py-2.5 pr-3 font-semibold">CSI Div</th>
+                <th className="py-2.5 px-2 font-semibold">Division Scope</th>
+                <th className="py-2.5 px-2 font-semibold">Trade Lead</th>
+                <th className="py-2.5 px-2 font-semibold text-right">Est. Qty</th>
+                <th className="py-2.5 px-2 font-semibold">Unit</th>
+                <th className="py-2.5 px-2 font-semibold text-right">State Unit Rate</th>
+                <th className="py-2.5 px-2 font-semibold text-right">Scope Mult.</th>
+                <th className="py-2.5 px-2 font-semibold text-right">Division Subtotal</th>
+                <th className="py-2.5 pl-2 font-semibold text-right">Share</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {visibleDivisions.map((d) => (
+                <tr key={d.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td className="py-2 pr-3 font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    {d.code}
+                  </td>
+                  <td className="py-2 px-2 text-slate-800 dark:text-slate-200 min-w-[230px]">
+                    {d.name}
+                  </td>
+                  <td className="py-2 px-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    {d.primaryTrade}
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    {Math.round(d.estimatedQuantity).toLocaleString()}
+                  </td>
+                  <td className="py-2 px-2 font-mono text-slate-500 dark:text-slate-400">
+                    {d.unitLabel}
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                    {formatCurrencyFull(d.effectiveUnitRate)}
+                  </td>
+                  <td className="py-2 px-2 text-right">
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0}
+                      max={5}
+                      aria-label={`Scope Multiplier for ${d.code}`}
+                      value={d.userMultiplier}
+                      onChange={(e) =>
+                        handleMultiplierChange(d.key, Number(e.target.value) || 0)
+                      }
+                      className="w-16 px-1.5 py-1 text-right font-mono tabular-nums text-xs rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+                    />
+                  </td>
+                  <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    {formatCurrencyFull(d.subtotal)}
+                  </td>
+                  <td className="py-2 pl-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {d.sharePct.toFixed(1)}%
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Complete Hard & Soft Cost Build-Up Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
+            Hard Construction Cost Build-Up
+          </h3>
+          <dl className="space-y-2 text-xs">
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Direct CSI Trade Subtotal</dt>
+              <dd className="font-mono tabular-nums font-semibold">
+                {formatCurrencyFull(model.directTradeSubtotal)}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                General Conditions ({state.gcConditionsPct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.gcConditions)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                GC Overhead & Fee ({state.gcFeePct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.gcFee)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Insurance & Performance Bonding ({state.insuranceBondPct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(model.insuranceAndBonding)}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                {state.stateCode} Material Sales Tax Allowance ({model.jurisdiction.tax}%)
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(model.stateSalesTaxAllowance)}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Design, Construction & Owner Contingencies
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(
+                  model.designContingency + model.constContingency + model.ownerContingency
+                )}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Material Escalation Allowance ({state.escalationPct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(model.escalationAllowance)}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Approved Field Change Orders</dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(model.approvedChangeOrdersTotal)}
+              </dd>
+            </div>
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
+              <dt>Total Hard Construction Cost</dt>
+              <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                {formatCurrencyFull(model.totalHardCost)}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 pb-3 mb-3 border-b border-slate-200 dark:border-slate-800">
+            Soft Costs, Land, FF&E & Total Development Summary
+          </h3>
+          <dl className="space-y-2 text-xs">
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Architecture & Engineering Fees ({state.aeFeePct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.aeFees)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                AHJ Permits, Special Inspections & Cx ({state.permitsInspectionPct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(model.permitsAndInspections)}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Developer / Program Management Fee ({state.developerFeePct}%)
+              </dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.developerFee)}</dd>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <dt className="text-slate-700 dark:text-slate-300">Total Soft Costs</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalSoftCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Land / ROW Acquisition</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.landCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">FF&E / Owner Specialty Equipment</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.ffeCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">
+                Financing Fees, Interest Carry & Deficit Reserve
+              </dt>
+              <dd className="font-mono tabular-nums">
+                {formatCurrencyFull(
+                  model.originationFees +
+                    model.constructionInterestReserve +
+                    state.operatingReserve
+                )}
+              </dd>
+            </div>
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
+              <dt>Total All-In Project Budget</dt>
+              <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                {formatCurrencyFull(model.totalDevelopmentCost)}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  );
+};

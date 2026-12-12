@@ -1,0 +1,6 @@
+{
+  "name": "Meridian AEECDFM Enterprise Lifecycle Calculator",
+  "description": "Multi-disciplinary US 50-State & Territory Architectural, Engineering, Estimating (CSI 01-48), Construction, Financing, Compliance, and 2-Year Multi-Use Facility Projection Calculator with Standalone HTML export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,954 @@
+import {
+  BLUEPRINT_DISCIPLINES,
+  CAPEX_ASSET_CLASSES,
+  CSI_DIVISIONS_META,
+  FACILITY_ARCHETYPES,
+  TRADES_MASTER_LIST,
+  USE_TYPE_SECTORS,
+} from '../data/archetypes';
+import { US_COMPLIANCE_LIBRARY } from '../data/complianceLibrary';
+import { US_JURISDICTIONS } from '../data/jurisdictions';
+import {
+  expandComplianceArchetypes,
+  getStateBlueprintChecks,
+  getStateCloseoutGates,
+} from './complianceCrossRef';
+import { ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj';
+import {
+  CSIDivisionKey,
+  FacilityArchetype,
+  ProjectState,
+  USJurisdiction,
+  UseTypeSlot,
+} from '../types/project';
+
+export interface ArchetypeCsiDriver {
+  key: CSIDivisionKey;
+  code: string;
+  name: string;
+  primaryTrade: string;
+  sharePct: number;
+}
+
+export function getTopCsiDriversForArchetype(
+  archetype: FacilityArchetype,
+  limit = 4
+): ArchetypeCsiDriver[] {
+  const weightTotal = Object.values(archetype.weights).reduce((a, b) => a + b, 0) || 100;
+  return CSI_DIVISIONS_META.map((div) => ({
+    key: div.key,
+    code: div.code,
+    name: div.name,
+    primaryTrade: div.primaryTrade,
+    sharePct: ((archetype.weights[div.key] || 0) / weightTotal) * 100,
+  }))
+    .filter((d) => d.sharePct > 0)
+    .sort((a, b) => b.sharePct - a.sharePct)
+    .slice(0, limit);
+}
+
+export function estimateProgramUnits(gsf: number, archetype: FacilityArchetype): number {
+  const area = Math.max(0, Number(gsf) || 0);
+  if (area <= 0 || archetype.sfPerProgramUnit <= 0) return 0;
+  const raw = area / archetype.sfPerProgramUnit;
+  return raw >= 10 ? Math.round(raw) : Number(raw.toFixed(1));
+}
+
+export interface EnrichedUseSlot extends UseTypeSlot {
+  archetype: FacilityArchetype;
+  displayLabel: string;
+  sectorName: string;
+  estimatedProgramUnits: number;
+  slotCoolingTons: number;
+  slotPeakKVA: number;
+  topCsiDrivers: ArchetypeCsiDriver[];
+  nsf: number;
+  occupants: number;
+  blendedLocationFactor: number;
+  effectiveBaseCostSF: number;
+  adjustedCostSF: number;
+  directCost: number;
+  effectiveRevRateSF: number;
+  effectiveOpExSF: number;
+  effectiveMaintSF: number;
+}
+
+export interface CSIDivisionResult {
+  key: CSIDivisionKey;
+  code: string;
+  name: string;
+  primaryTrade: string;
+  ownerRole: string;
+  userMultiplier: number;
+  subtotal: number;
+  sharePct: number;
+  estimatedQuantity: number;
+  unitLabel: string;
+  effectiveUnitRate: number;
+}
+
+export interface DrawScheduleRow {
+  month: number;
+  pctComplete: number;
+  monthlyDraw: number;
+  equityFunded: number;
+  grantOrMezzFunded: number;
+  seniorDebtFunded: number;
+  cumulativeSeniorDebt: number;
+  monthlyInterest: number;
+}
+
+export interface MonthlyProjectionRow {
+  month: number;
+  year: 1 | 2;
+  blendedOccupancyPct: number;
+  grossPotentialRevenue: number;
+  effectiveGrossIncome: number;
+  operatingExpenses: number;
+  maintenanceCost: number;
+  capExReserve: number;
+  netOperatingIncome: number;
+  debtService: number;
+  netCashFlow: number;
+  cumulativeCashFlow: number;
+  dscr: number;
+  slotBreakdown: Record<
+    number,
+    {
+      occupancyPct: number;
+      revenue: number;
+      opEx: number;
+      maintenance: number;
+      noi: number;
+    }
+  >;
+}
+
+export interface ComputedProjectModel {
+  jurisdiction: USJurisdiction;
+  localContext: ResolvedLocalJurisdiction;
+  blendedLocationFactor: number;
+  activeSlots: EnrichedUseSlot[];
+  totalGSF: number;
+  totalNSF: number;
+  totalBuildingGSF: number;
+  totalCivilSiteGSF: number;
+  overallEfficiencyPct: number;
+  totalOccupants: number;
+  weightedEUI: number;
+  // CSI & Cost Model
+  csiResults: CSIDivisionResult[];
+  csiTotalsMap: Record<CSIDivisionKey, number>;
+  directTradeSubtotal: number;
+  gcConditions: number;
+  gcFee: number;
+  insuranceAndBonding: number;
+  stateSalesTaxAllowance: number;
+  designContingency: number;
+  constContingency: number;
+  ownerContingency: number;
+  escalationAllowance: number;
+  approvedChangeOrdersTotal: number;
+  approvedChangeOrderDays: number;
+  totalHardCost: number;
+  aeFees: number;
+  permitsAndInspections: number;
+  developerFee: number;
+  totalSoftCost: number;
+  // Financing & Capital Stack
+  preFinanceCost: number;
+  seniorDebtAmount: number;
+  mezzOrGrantAmount: number;
+  effectiveSeniorRatePct: number;
+  effectivePermRatePct: number;
+  originationFees: number;
+  constructionInterestReserve: number;
+  totalDevelopmentCost: number;
+  sponsorEquityAmount: number;
+  drawSchedule: DrawScheduleRow[];
+  monthlyPermanentDebtService: number;
+  annualPermanentDebtService: number;
+  // Engineering & Civil / Stormwater / Irrigation
+  buildingHeightFt: number;
+  footprintSF: number;
+  requiredStairWidthIn: number;
+  requiredDoorWidthIn: number;
+  minExitsRequired: number;
+  adaParkingTotal: number;
+  adaVanSpaces: number;
+  imperviousAreaSF: number;
+  imperviousAcres: number;
+  runoffCoefficientC: number;
+  peakStormwaterCFS: number;
+  requiredDetentionCF: number;
+  requiredDetentionGallons: number;
+  npdesPermitRequired: boolean;
+  weeklyIrrigationGallons: number;
+  irrigationZonesCount: number;
+  stormwaterHarvestOffsetPct: number;
+  concreteVolumeCY: number;
+  rebarTons: number;
+  structuralSteelTons: number;
+  coolingTons: number;
+  heatingMBH: number;
+  ventilationCFM: number;
+  peakElectricalKVA: number;
+  mainServiceAmps480V: number;
+  emergencyGeneratorKW: number;
+  solarPVPotentialKW: number;
+  domesticWaterPeakGPM: number;
+  fireFlowGPM: number;
+  sprinklerHeadsCount: number;
+  elevatorsCount: number;
+  // Trades & CapEx
+  tradeBreakdowns: {
+    tradeCode: string;
+    tradeName: string;
+    csiLabel: string;
+    role: string;
+    adjustedCrewRateHr: number;
+    productivityUnit: string;
+    totalBudget: number;
+    laborAmount: number;
+    materialAmount: number;
+    equipmentAmount: number;
+    estCrewHours: number;
+    warrantyYears: number;
+  }[];
+  capExSchedule: {
+    id: string;
+    assetClass: string;
+    usefulLifeYears: number;
+    replacementCost: number;
+    annualReserve: number;
+    pmFrequency: string;
+  }[];
+  annualCapExReserveTotal: number;
+  // 24-Month Projection
+  months24: MonthlyProjectionRow[];
+  year1Summary: {
+    grossPotentialRev: number;
+    egi: number;
+    opEx: number;
+    maintenance: number;
+    capEx: number;
+    noi: number;
+    debtService: number;
+    netCashFlow: number;
+  };
+  year2Summary: {
+    grossPotentialRev: number;
+    egi: number;
+    opEx: number;
+    maintenance: number;
+    capEx: number;
+    noi: number;
+    debtService: number;
+    netCashFlow: number;
+  };
+  twoYearCumulativeNOI: number;
+  breakevenMonth: number | null;
+  stabilizedYieldOnCostPct: number;
+  year2DSCR: number;
+  impliedStabilizedValue: number;
+  // Readiness & Quality Metrics
+  redlineOpenCostImpact: number;
+  redlineScheduleImpactDays: number;
+  blueprintCompletionPct: number;
+  sheetChecklistPct: number;
+  commissioningPct: number;
+  turnoverReadinessPct: number;
+  retainageHeldAmount: number;
+  complianceScorePct: number;
+}
+
+export function calculateProjectModel(state: ProjectState): ComputedProjectModel {
+  const jurisdiction = US_JURISDICTIONS[state.stateCode] || US_JURISDICTIONS.TX;
+  const localContext = resolveLocalJurisdiction(state);
+  const blendedLocationFactor =
+    localContext.effectiveCci * 0.58 + localContext.effectiveLabor * 0.42;
+
+  const csiTotalsMap = {} as Record<CSIDivisionKey, number>;
+  CSI_DIVISIONS_META.forEach((d) => {
+    csiTotalsMap[d.key] = 0;
+  });
+
+  let totalGSF = 0;
+  let totalNSF = 0;
+  let totalBuildingGSF = 0;
+  let totalCivilSiteGSF = 0;
+  let totalOccupants = 0;
+  let weightedEUISum = 0;
+
+  let totalCoolingTonsSum = 0;
+  let totalHeatingMBHSum = 0;
+  let totalPeakKVASum = 0;
+
+  const sectorNameMap = new Map(USE_TYPE_SECTORS.map((s) => [s.id, s.name]));
+
+  const activeSlots: EnrichedUseSlot[] = state.useTypes
+    .filter((u) => u.active && Number(u.gsf) > 0)
+    .map((slot) => {
+      const archetype = FACILITY_ARCHETYPES[slot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+      const gsf = Math.max(0, Number(slot.gsf) || 0);
+      const nsf = gsf * archetype.efficiencyRatio;
+      const occupants = Math.ceil(gsf / Math.max(1, archetype.occupantLoadFactor));
+      const displayLabel = slot.customLabel?.trim() ? slot.customLabel.trim() : archetype.label;
+      const sectorName = sectorNameMap.get(archetype.sector) || 'Commercial & Facility';
+      const estimatedProgramUnits = estimateProgramUnits(gsf, archetype);
+      const slotCoolingTons = archetype.coolingSfPerTon > 0 ? gsf / archetype.coolingSfPerTon : 0;
+      const slotPeakKVA = (gsf * archetype.electricalWattsPerSF * 0.8) / 1000;
+      const slotHeatingMBH = archetype.isCivilInfrastructure
+        ? 0
+        : (gsf * Math.min(62, Math.max(10, archetype.euiKbtuSF * 0.34))) / 1000;
+
+      const effectiveBaseCostSF =
+        Number(slot.customCostSF) > 0 ? Number(slot.customCostSF) : archetype.baseCostSF;
+      const adjustedCostSF = effectiveBaseCostSF * blendedLocationFactor;
+      const directCost = gsf * adjustedCostSF;
+
+      totalGSF += gsf;
+      totalNSF += nsf;
+      if (archetype.isCivilInfrastructure) {
+        totalCivilSiteGSF += gsf;
+      } else {
+        totalBuildingGSF += gsf;
+      }
+      totalOccupants += occupants;
+      weightedEUISum += gsf * archetype.euiKbtuSF;
+      totalCoolingTonsSum += slotCoolingTons;
+      totalHeatingMBHSum += slotHeatingMBH;
+      totalPeakKVASum += slotPeakKVA;
+
+      // Distribute across CSI divisions 01-48 using archetype weights
+      const weightTotal = Object.values(archetype.weights).reduce((a, b) => a + b, 0) || 100;
+      CSI_DIVISIONS_META.forEach((div) => {
+        const w = (archetype.weights[div.key] || 0) / weightTotal;
+        const mult =
+          state.csiUserMultipliers[div.key] !== undefined
+            ? Math.max(0, Number(state.csiUserMultipliers[div.key]))
+            : 1.0;
+        csiTotalsMap[div.key] += directCost * w * mult;
+      });
+
+      const effectiveRevRateSF =
+        Number(slot.customRevRateSF) > 0
+          ? Number(slot.customRevRateSF)
+          : archetype.defaultRevPerSFAnnual;
+      const effectiveOpExSF =
+        Number(slot.customOpExSF) > 0
+          ? Number(slot.customOpExSF)
+          : archetype.defaultOpExPerSFAnnual;
+      const effectiveMaintSF =
+        Number(slot.customMaintSF) > 0
+          ? Number(slot.customMaintSF)
+          : archetype.maintenanceSFAnnual;
+
+      return {
+        ...slot,
+        gsf,
+        archetype,
+        displayLabel,
+        sectorName,
+        estimatedProgramUnits,
+        slotCoolingTons,
+        slotPeakKVA,
+        topCsiDrivers: getTopCsiDriversForArchetype(archetype, 4),
+        nsf,
+        occupants,
+        blendedLocationFactor,
+        effectiveBaseCostSF,
+        adjustedCostSF,
+        directCost,
+        effectiveRevRateSF,
+        effectiveOpExSF,
+        effectiveMaintSF,
+      };
+    });
+
+  const directTradeSubtotal = CSI_DIVISIONS_META.reduce(
+    (sum, d) => sum + csiTotalsMap[d.key],
+    0
+  );
+
+  const csiResults: CSIDivisionResult[] = CSI_DIVISIONS_META.map((d) => {
+    const subtotal = csiTotalsMap[d.key];
+    const sharePct = directTradeSubtotal > 0 ? (subtotal / directTradeSubtotal) * 100 : 0;
+    const userMultiplier =
+      state.csiUserMultipliers[d.key] !== undefined
+        ? Number(state.csiUserMultipliers[d.key])
+        : 1.0;
+    const effectiveUnitRate =
+      d.unitLabel === 'LS' ? subtotal : d.benchmarkUnitRate * blendedLocationFactor;
+    const estimatedQuantity =
+      d.unitLabel === 'LS'
+        ? subtotal > 0
+          ? 1
+          : 0
+        : d.unitLabel === 'Months'
+          ? Math.max(1, state.constMonths)
+          : effectiveUnitRate > 0
+            ? subtotal / effectiveUnitRate
+            : 0;
+
+    return {
+      key: d.key,
+      code: d.code,
+      name: d.name,
+      primaryTrade: d.primaryTrade,
+      ownerRole: d.ownerRole,
+      userMultiplier,
+      subtotal,
+      sharePct,
+      estimatedQuantity,
+      unitLabel: d.unitLabel,
+      effectiveUnitRate:
+        d.unitLabel === 'Months' && state.constMonths > 0
+          ? subtotal / state.constMonths
+          : effectiveUnitRate,
+    };
+  });
+
+  // Markups & Hard Cost
+  const gcConditions = directTradeSubtotal * (Math.max(0, state.gcConditionsPct) / 100);
+  const gcFee = (directTradeSubtotal + gcConditions) * (Math.max(0, state.gcFeePct) / 100);
+  const insuranceAndBonding =
+    (directTradeSubtotal + gcConditions + gcFee) * (Math.max(0, state.insuranceBondPct) / 100);
+  const stateSalesTaxAllowance =
+    directTradeSubtotal * 0.48 * (localContext.effectiveTaxPct / 100);
+  const designContingency =
+    directTradeSubtotal * (Math.max(0, state.designContingencyPct) / 100);
+  const constContingency =
+    directTradeSubtotal * (Math.max(0, state.constContingencyPct) / 100);
+  const ownerContingency =
+    directTradeSubtotal * (Math.max(0, state.ownerContingencyPct) / 100);
+  const escalationAllowance =
+    directTradeSubtotal * (Math.max(0, state.escalationPct) / 100);
+
+  const approvedCOs = state.changeOrders.filter((c) => c.status === 'Approved');
+  const approvedChangeOrdersTotal = approvedCOs.reduce((s, c) => s + Number(c.amount || 0), 0);
+  const approvedChangeOrderDays = approvedCOs.reduce((s, c) => s + Number(c.daysAdded || 0), 0);
+
+  const totalHardCost =
+    directTradeSubtotal +
+    gcConditions +
+    gcFee +
+    insuranceAndBonding +
+    stateSalesTaxAllowance +
+    designContingency +
+    constContingency +
+    ownerContingency +
+    escalationAllowance +
+    approvedChangeOrdersTotal;
+
+  // Soft Costs
+  const aeFees = totalHardCost * (Math.max(0, state.aeFeePct) / 100);
+  const permitsAndInspections =
+    totalHardCost * (Math.max(0, state.permitsInspectionPct) / 100);
+  const developerFee =
+    (totalHardCost + aeFees + permitsAndInspections) *
+    (Math.max(0, state.developerFeePct) / 100);
+  const totalSoftCost = aeFees + permitsAndInspections + developerFee;
+
+  // Capital Stack & S-Curve Construction Draw Schedule
+  const preFinanceCost =
+    Math.max(0, Number(state.landCost)) +
+    totalHardCost +
+    totalSoftCost +
+    Math.max(0, Number(state.ffeCost)) +
+    Math.max(0, Number(state.operatingReserve));
+
+  const seniorShare = Math.min(95, Math.max(0, Number(state.seniorDebtPct))) / 100;
+  const mezzShare =
+    Math.min(100 - seniorShare * 100, Math.max(0, Number(state.mezzOrGrantPct))) / 100;
+  const equityShare = Math.max(0, 1 - seniorShare - mezzShare);
+
+  const seniorDebtAmount = preFinanceCost * seniorShare;
+  const mezzOrGrantAmount = preFinanceCost * mezzShare;
+
+  const effectiveSeniorRatePct =
+    state.fundingMode === 'PUBLIC_BOND'
+      ? Math.max(2.8, Number(state.seniorRatePct) - 2.1)
+      : Math.max(0, Number(state.seniorRatePct));
+
+  const effectivePermRatePct =
+    state.fundingMode === 'PUBLIC_BOND'
+      ? Math.max(3.1, Number(state.permRatePct) - 1.75)
+      : Math.max(0, Number(state.permRatePct));
+
+  const constMonths = Math.max(3, Math.min(72, Math.round(Number(state.constMonths) || 24)));
+
+  // Generate S-curve weights across constMonths
+  const rawWeights: number[] = [];
+  for (let m = 1; m <= constMonths; m++) {
+    const x = (m - 0.5) / constMonths;
+    const w = Math.sin(Math.PI * x) + 0.18;
+    rawWeights.push(w);
+  }
+  const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
+
+  const drawSchedule: DrawScheduleRow[] = [];
+  let cumPct = 0;
+  let cumSeniorDebt = 0;
+  let constructionInterestReserve = 0;
+  let equityRemaining = preFinanceCost * equityShare;
+  let mezzRemaining = mezzOrGrantAmount;
+
+  for (let m = 1; m <= constMonths; m++) {
+    const frac = rawWeights[m - 1] / sumW;
+    cumPct = Math.min(100, cumPct + frac * 100);
+    const monthlyDraw = preFinanceCost * frac;
+
+    // Equity funds first, then Grant/Mezz, then Senior Debt (standard institutional waterfall)
+    const equityFunded = Math.min(equityRemaining, monthlyDraw);
+    equityRemaining = Math.max(0, equityRemaining - equityFunded);
+
+    const remAfterEq = monthlyDraw - equityFunded;
+    const grantOrMezzFunded = Math.min(mezzRemaining, remAfterEq);
+    mezzRemaining = Math.max(0, mezzRemaining - grantOrMezzFunded);
+
+    const seniorDebtFunded = Math.max(0, remAfterEq - grantOrMezzFunded);
+    cumSeniorDebt += seniorDebtFunded;
+
+    const monthlyInterest = cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12);
+    constructionInterestReserve += monthlyInterest;
+
+    drawSchedule.push({
+      month: m,
+      pctComplete: cumPct,
+      monthlyDraw,
+      equityFunded,
+      grantOrMezzFunded,
+      seniorDebtFunded,
+      cumulativeSeniorDebt: cumSeniorDebt,
+      monthlyInterest,
+    });
+  }
+
+  const originationFees = seniorDebtAmount * (Math.max(0, state.originationFeePct) / 100);
+  const totalDevelopmentCost =
+    preFinanceCost + constructionInterestReserve + originationFees;
+  const sponsorEquityAmount = Math.max(
+    0,
+    totalDevelopmentCost - seniorDebtAmount - mezzOrGrantAmount
+  );
+
+  // Permanent Takeout Debt Service
+  const rPermMonth = effectivePermRatePct / 100 / 12;
+  const nPermMonths = Math.max(1, Number(state.permAmortYrs) || 30) * 12;
+  const monthlyPermanentDebtService =
+    seniorDebtAmount > 0
+      ? rPermMonth > 0
+        ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
+          (Math.pow(1 + rPermMonth, nPermMonths) - 1)
+        : seniorDebtAmount / nPermMonths
+      : 0;
+  const annualPermanentDebtService = monthlyPermanentDebtService * 12;
+
+  // Engineering, Egress, Civil Stormwater & Irrigation
+  const buildingHeightFt = Math.max(1, state.storiesAbove) * Math.max(8, state.floorHeightFt);
+  const footprintSF = totalBuildingGSF / Math.max(1, state.storiesAbove);
+  const requiredStairWidthIn = Math.ceil(
+    totalOccupants * (state.sprinklered ? 0.2 : 0.3)
+  );
+  const requiredDoorWidthIn = Math.ceil(
+    totalOccupants * (state.sprinklered ? 0.15 : 0.2)
+  );
+  const minExitsRequired =
+    totalOccupants > 1000 ? 4 : totalOccupants > 500 ? 3 : totalOccupants > 0 ? 2 : 0;
+
+  const estParkingStalls = Math.ceil((totalBuildingGSF / 1000) * 2.8);
+  const adaParkingTotal =
+    estParkingStalls > 0 ? Math.max(1, Math.ceil(estParkingStalls * 0.04)) : 0;
+  const adaVanSpaces = adaParkingTotal > 0 ? Math.max(1, Math.ceil(adaParkingTotal / 6)) : 0;
+
+  const imperviousAreaSF =
+    Math.max(0, state.lotAreaSF) * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
+  const imperviousAcres = imperviousAreaSF / 43560;
+  const runoffCoefficientC =
+    0.15 + 0.75 * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
+  const peakStormwaterCFS =
+    runoffCoefficientC *
+    Math.max(0.1, state.designRainfallInHr) *
+    (Math.max(0, state.lotAreaSF) / 43560);
+  const requiredDetentionCF = peakStormwaterCFS * 3600 * 0.38;
+  const requiredDetentionGallons = requiredDetentionCF * 7.48052;
+  const npdesPermitRequired = state.lotAreaSF >= 43560;
+
+  const weeklyIrrigationGallons =
+    Math.max(0, state.irrigatedLandscapeSF) * 0.623 * 1.25;
+  const irrigationZonesCount =
+    state.irrigatedLandscapeSF > 0
+      ? Math.max(1, Math.ceil(state.irrigatedLandscapeSF / 6500))
+      : 0;
+  const stormwaterHarvestOffsetPct =
+    weeklyIrrigationGallons > 0
+      ? Math.min(100, (requiredDetentionGallons / weeklyIrrigationGallons) * 100)
+      : 0;
+
+  const concreteVolumeCY = csiTotalsMap.d03 / Math.max(1, 960 * blendedLocationFactor);
+  const rebarTons = concreteVolumeCY * 0.068;
+  const structuralSteelTons =
+    (csiTotalsMap.d05 + csiTotalsMap.d13 * 0.5) / Math.max(1, 5450 * blendedLocationFactor);
+
+  const coolingTons = totalCoolingTonsSum;
+  const heatingMBH = totalHeatingMBHSum;
+  const ventilationCFM = totalOccupants * 15 + totalBuildingGSF * 0.06;
+  const peakElectricalKVA = totalPeakKVASum;
+  const mainServiceAmps480V = (peakElectricalKVA * 1000) / (480 * 1.732);
+  const emergencyGeneratorKW = peakElectricalKVA * 0.28 * 0.8;
+  const solarPVPotentialKW = (footprintSF * 0.52 * 16) / 1000;
+  const domesticWaterPeakGPM = Math.round(totalOccupants * 0.22 + irrigationZonesCount * 12);
+  const fireFlowGPM = totalBuildingGSF > 250000 ? 2500 : totalBuildingGSF > 50000 ? 1500 : 1000;
+  const sprinklerHeadsCount = state.sprinklered ? Math.ceil(totalBuildingGSF / 130) : 0;
+  const elevatorsCount =
+    totalBuildingGSF > 35000 || state.storiesAbove >= 3
+      ? Math.max(1, Math.ceil(totalBuildingGSF / 55000))
+      : 0;
+
+  // All Trades Breakdown
+  const tradeBreakdowns = TRADES_MASTER_LIST.map((t) => {
+    const totalBudget = t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0);
+    const adjustedCrewRateHr = t.baseCrewRateHr * localContext.effectiveLabor;
+    const laborAmount = totalBudget * (t.laborSharePct / 100);
+    const materialAmount = totalBudget * (t.materialSharePct / 100);
+    const equipmentAmount = totalBudget * (t.equipmentSharePct / 100);
+    const estCrewHours = adjustedCrewRateHr > 0 ? laborAmount / adjustedCrewRateHr : 0;
+    return {
+      tradeCode: t.tradeCode,
+      tradeName: t.tradeName,
+      csiLabel: t.csiLabel,
+      role: t.role,
+      adjustedCrewRateHr,
+      productivityUnit: t.productivityUnit,
+      totalBudget,
+      laborAmount,
+      materialAmount,
+      equipmentAmount,
+      estCrewHours,
+      warrantyYears: t.warrantyYears,
+    };
+  });
+
+  // Facility Asset Lifecycle CapEx Schedule
+  const capExSchedule = CAPEX_ASSET_CLASSES.map((c) => {
+    const replacementCost = totalHardCost * (c.shareOfHardCostPct / 100);
+    const annualReserve = replacementCost / Math.max(1, c.usefulLifeYears);
+    return {
+      id: c.id,
+      assetClass: c.assetClass,
+      usefulLifeYears: c.usefulLifeYears,
+      replacementCost,
+      annualReserve,
+      pmFrequency: c.pmFrequency,
+    };
+  });
+  const annualCapExReserveTotal = capExSchedule.reduce((s, c) => s + c.annualReserve, 0);
+
+  // 24-Month Operations, Maintenance & Financial Projection
+  const months24: MonthlyProjectionRow[] = [];
+  let cumulativeCashFlow = 0;
+
+  for (let m = 1; m <= 24; m++) {
+    const year: 1 | 2 = m <= 12 ? 1 : 2;
+    const revEscalation = year === 2 ? 1 + state.yr2RevEscPct / 100 : 1.0;
+    const opExEscalation = year === 2 ? 1 + state.yr2OpExEscPct / 100 : 1.0;
+    const postWarrantyMult =
+      m > state.warrantyMonths ? 1 + state.postWarrantyStepPct / 100 : 1.0;
+
+    let grossPotentialRevenue = 0;
+    let effectiveGrossIncome = 0;
+    let operatingExpenses = 0;
+    let maintenanceCost = 0;
+    let weightedOccSum = 0;
+    const slotBreakdown: MonthlyProjectionRow['slotBreakdown'] = {};
+
+    activeSlots.forEach((slot) => {
+      const occPct = Math.min(
+        Math.min(100, Math.max(0, slot.stabilizedOccPct)),
+        Math.max(0, slot.m1OccPct) + (m - 1) * Math.max(0, slot.monthlyAbsorptionPct)
+      );
+      weightedOccSum += occPct * slot.gsf;
+
+      const potRev = ((slot.nsf * slot.effectiveRevRateSF) / 12) * revEscalation;
+      const effRev = potRev * (occPct / 100);
+      const opEx =
+        ((slot.gsf * slot.effectiveOpExSF) / 12) *
+        (0.65 + 0.35 * (occPct / 100)) *
+        opExEscalation *
+        localContext.effectiveCci;
+      const maint =
+        ((slot.gsf * slot.effectiveMaintSF) / 12) *
+        postWarrantyMult *
+        opExEscalation *
+        localContext.effectiveLabor;
+
+      grossPotentialRevenue += potRev;
+      effectiveGrossIncome += effRev;
+      operatingExpenses += opEx;
+      maintenanceCost += maint;
+
+      slotBreakdown[slot.id] = {
+        occupancyPct: occPct,
+        revenue: effRev,
+        opEx,
+        maintenance: maint,
+        noi: effRev - opEx - maint,
+      };
+    });
+
+    const blendedOccupancyPct = totalGSF > 0 ? weightedOccSum / totalGSF : 0;
+    const capExReserve = annualCapExReserveTotal / 12;
+    const netOperatingIncome =
+      effectiveGrossIncome - operatingExpenses - maintenanceCost - capExReserve;
+    const debtService = monthlyPermanentDebtService;
+    const netCashFlow = netOperatingIncome - debtService;
+    cumulativeCashFlow += netCashFlow;
+    const dscr = debtService > 0 ? netOperatingIncome / debtService : 0;
+
+    months24.push({
+      month: m,
+      year,
+      blendedOccupancyPct,
+      grossPotentialRevenue,
+      effectiveGrossIncome,
+      operatingExpenses,
+      maintenanceCost,
+      capExReserve,
+      netOperatingIncome,
+      debtService,
+      netCashFlow,
+      cumulativeCashFlow,
+      dscr,
+      slotBreakdown,
+    });
+  }
+
+  const sumYear = (rows: MonthlyProjectionRow[]) =>
+    rows.reduce(
+      (acc, r) => ({
+        grossPotentialRev: acc.grossPotentialRev + r.grossPotentialRevenue,
+        egi: acc.egi + r.effectiveGrossIncome,
+        opEx: acc.opEx + r.operatingExpenses,
+        maintenance: acc.maintenance + r.maintenanceCost,
+        capEx: acc.capEx + r.capExReserve,
+        noi: acc.noi + r.netOperatingIncome,
+        debtService: acc.debtService + r.debtService,
+        netCashFlow: acc.netCashFlow + r.netCashFlow,
+      }),
+      {
+        grossPotentialRev: 0,
+        egi: 0,
+        opEx: 0,
+        maintenance: 0,
+        capEx: 0,
+        noi: 0,
+        debtService: 0,
+        netCashFlow: 0,
+      }
+    );
+
+  const year1Summary = sumYear(months24.slice(0, 12));
+  const year2Summary = sumYear(months24.slice(12, 24));
+  const twoYearCumulativeNOI = year1Summary.noi + year2Summary.noi;
+
+  const firstPos = months24.find((r) => r.netCashFlow >= 0);
+  const breakevenMonth = firstPos ? firstPos.month : null;
+
+  const stabilizedYieldOnCostPct =
+    totalDevelopmentCost > 0 ? (year2Summary.noi / totalDevelopmentCost) * 100 : 0;
+  const year2DSCR =
+    annualPermanentDebtService > 0 ? year2Summary.noi / annualPermanentDebtService : 0;
+  const impliedStabilizedValue =
+    state.exitCapRatePct > 0 ? year2Summary.noi / (state.exitCapRatePct / 100) : 0;
+
+  // Readiness & Quality Metrics
+  const openRedlines = state.redlines.filter((r) => r.status !== 'Closed');
+  const redlineOpenCostImpact = openRedlines.reduce((s, r) => s + Number(r.costImpact || 0), 0);
+  const redlineScheduleImpactDays = openRedlines.reduce(
+    (s, r) => s + Number(r.scheduleDays || 0),
+    0
+  );
+  const blueprintCompletionPct =
+    state.redlines.length > 0
+      ? (state.redlines.filter((r) => r.status === 'Closed').length / state.redlines.length) *
+        100
+      : 100;
+
+  const stateBlueprintChecks = getStateBlueprintChecks(state.stateCode, localContext);
+  const baseSheetKeys = BLUEPRINT_DISCIPLINES.flatMap((d) =>
+    d.checks.map((_, idx) => `${d.prefix}-${idx}`)
+  );
+  const allSheetKeys = [...baseSheetKeys, ...stateBlueprintChecks.map((c) => c.checkKey)];
+  const checkedSheetItems = allSheetKeys.filter((k) => Boolean(state.sheetChecks[k])).length;
+  const sheetChecklistPct =
+    allSheetKeys.length > 0 ? Math.min(100, (checkedSheetItems / allSheetKeys.length) * 100) : 0;
+
+  const cxVals = Object.values(state.commissioningChecks);
+  const commissioningPct =
+    cxVals.length > 0 ? (cxVals.filter(Boolean).length / cxVals.length) * 100 : 0;
+
+  const stateCloseoutGates = getStateCloseoutGates(state.stateCode, localContext);
+  const baseCloseoutKeys = [
+    'aia_g704',
+    'final_co',
+    'cobie_bim',
+    'om_manuals',
+    'warranties',
+    'lien_waivers',
+    'swppp_not',
+    'staff_training',
+  ];
+  const allCloseoutKeys = [
+    ...baseCloseoutKeys,
+    ...stateCloseoutGates.map((g) => g.checkKey),
+  ];
+  const checkedCloseoutItems = allCloseoutKeys.filter((k) =>
+    Boolean(state.closeoutChecks[k])
+  ).length;
+  const turnoverReadinessPct =
+    allCloseoutKeys.length > 0
+      ? Math.min(100, (checkedCloseoutItems / allCloseoutKeys.length) * 100)
+      : 0;
+
+  const retainageHeldAmount = totalHardCost * (Math.max(0, state.retainageHeldPct) / 100);
+
+  // Compliance readiness (scoped to active state + local AHJ + active building/infrastructure archetypes)
+  const activeTypesSet = expandComplianceArchetypes(activeSlots.map((s) => s.type));
+  const applicableStandards = US_COMPLIANCE_LIBRARY.filter((std) => {
+    const stateOk = !std.stateScope || std.stateScope.includes(state.stateCode);
+    const metroOk =
+      !std.metroOnlyTag || !localContext.excludedMetroTags.has(std.metroOnlyTag);
+    const archetypeOk =
+      !std.applicableArchetypes ||
+      activeTypesSet.size === 0 ||
+      std.applicableArchetypes.some((a) => activeTypesSet.has(a));
+    return stateOk && metroOk && archetypeOk;
+  });
+  const compliantCount = applicableStandards.filter((std) => {
+    const st = state.complianceAuditStatus[std.id] || 'Compliant';
+    return st === 'Compliant' || st === 'N/A';
+  }).length;
+  const complianceScorePct =
+    applicableStandards.length > 0
+      ? (compliantCount / applicableStandards.length) * 100
+      : 100;
+
+  return {
+    jurisdiction,
+    localContext,
+    blendedLocationFactor,
+    activeSlots,
+    totalGSF,
+    totalNSF,
+    totalBuildingGSF,
+    totalCivilSiteGSF,
+    overallEfficiencyPct: totalGSF > 0 ? (totalNSF / totalGSF) * 100 : 0,
+    totalOccupants,
+    weightedEUI: totalGSF > 0 ? weightedEUISum / totalGSF : 0,
+    csiResults,
+    csiTotalsMap,
+    directTradeSubtotal,
+    gcConditions,
+    gcFee,
+    insuranceAndBonding,
+    stateSalesTaxAllowance,
+    designContingency,
+    constContingency,
+    ownerContingency,
+    escalationAllowance,
+    approvedChangeOrdersTotal,
+    approvedChangeOrderDays,
+    totalHardCost,
+    aeFees,
+    permitsAndInspections,
+    developerFee,
+    totalSoftCost,
+    preFinanceCost,
+    seniorDebtAmount,
+    mezzOrGrantAmount,
+    effectiveSeniorRatePct,
+    effectivePermRatePct,
+    originationFees,
+    constructionInterestReserve,
+    totalDevelopmentCost,
+    sponsorEquityAmount,
+    drawSchedule,
+    monthlyPermanentDebtService,
+    annualPermanentDebtService,
+    buildingHeightFt,
+    footprintSF,
+    requiredStairWidthIn,
+    requiredDoorWidthIn,
+    minExitsRequired,
+    adaParkingTotal,
+    adaVanSpaces,
+    imperviousAreaSF,
+    imperviousAcres,
+    runoffCoefficientC,
+    peakStormwaterCFS,
+    requiredDetentionCF,
+    requiredDetentionGallons,
+    npdesPermitRequired,
+    weeklyIrrigationGallons,
+    irrigationZonesCount,
+    stormwaterHarvestOffsetPct,
+    concreteVolumeCY,
+    rebarTons,
+    structuralSteelTons,
+    coolingTons,
+    heatingMBH,
+    ventilationCFM,
+    peakElectricalKVA,
+    mainServiceAmps480V,
+    emergencyGeneratorKW,
+    solarPVPotentialKW,
+    domesticWaterPeakGPM,
+    fireFlowGPM,
+    sprinklerHeadsCount,
+    elevatorsCount,
+    tradeBreakdowns,
+    capExSchedule,
+    annualCapExReserveTotal,
+    months24,
+    year1Summary,
+    year2Summary,
+    twoYearCumulativeNOI,
+    breakevenMonth,
+    stabilizedYieldOnCostPct,
+    year2DSCR,
+    impliedStabilizedValue,
+    redlineOpenCostImpact,
+    redlineScheduleImpactDays,
+    blueprintCompletionPct,
+    sheetChecklistPct,
+    commissioningPct,
+    turnoverReadinessPct,
+    retainageHeldAmount,
+    complianceScorePct,
+  };
+}
+
+export function formatCurrencyCompact(value: number): string {
+  if (!Number.isFinite(value)) return '$0';
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e4) return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
+  return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
+}
+
+export function formatCurrencyFull(value: number): string {
+  if (!Number.isFinite(value)) return '$0';
+  const sign = value < 0 ? '-' : '';
+  return `${sign}$${Math.round(Math.abs(value)).toLocaleString('en-US')}`;
+}
+
+export function formatArea(sf: number, system: 'Imperial' | 'Metric'): string {
+  if (system === 'Metric') {
+    const sqm = sf * 0.092903;
+    return `${Math.round(sqm).toLocaleString('en-US')} m²`;
+  }
+  return `${Math.round(sf).toLocaleString('en-US')} SF`;
+}
