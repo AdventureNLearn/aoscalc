@@ -345,6 +345,14 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
               <dd className="font-mono tabular-nums">{formatCurrencyFull(state.ffeCost)}</dd>
             </div>
             <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Total Hard Construction</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalHardCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Owner Contingency Reserve</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.ownerReserve)}</dd>
+            </div>
+            <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Financing Fees, Interest Carry & Deficit Reserve
               </dt>

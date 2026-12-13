@@ -159,6 +159,7 @@ export interface ComputedProjectModel {
   gcFee: number;
   insuranceAndBonding: number;
   stateSalesTaxAllowance: number;
+  taxableMaterialShare: number;
   designContingency: number;
   constContingency: number;
   ownerContingency: number;
@@ -1190,6 +1191,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     gcFee,
     insuranceAndBonding,
     stateSalesTaxAllowance,
+    taxableMaterialShare: effectiveMaterialShare,
     designContingency,
     constContingency,
     ownerContingency,

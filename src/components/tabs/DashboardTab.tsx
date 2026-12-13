@@ -235,6 +235,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   state.landCost +
                     state.ffeCost +
                     state.operatingReserve +
+                    model.ownerReserve +
                     model.constructionInterestReserve +
                     model.originationFees
                 )}
@@ -260,7 +261,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">
-                Implied Valuation ({state.exitCapRatePct}% Exit Cap)
+                Implied Valuation ({state.exitCapRatePct}% cap, net of {state.exitSaleCostPct}% sale cost)
               </dt>
               <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
                 {formatCurrencyCompact(model.impliedStabilizedValue)}
@@ -363,7 +364,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           Active Basis: {model.localContext.fullLocationLabel} (CCI{' '}
           {model.localContext.effectiveCci.toFixed(2)}x · Labor{' '}
           {model.localContext.effectiveLabor.toFixed(2)}x · Combined Sales Tax{' '}
-          {model.localContext.effectiveTaxPct}% on 48% material share) · Construction Type{' '}
+          {model.localContext.effectiveTaxPct}% on {(model.taxableMaterialShare * 100).toFixed(1)}% material share) · Construction Type{' '}
           {state.ibcConstructionType} · Q1 2026 Editable US Baseline Benchmarks. Planning and
           feasibility estimate only — not a legally binding bid or PE-stamped engineering proposal.
         </div>

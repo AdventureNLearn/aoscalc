@@ -171,6 +171,25 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
           </div>
           <div>
             <label
+              htmlFor="fin-mezz-rate"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+            >
+              Mezzanine Interest Rate (%)
+            </label>
+            <input
+              id="fin-mezz-rate"
+              type="number"
+              step={0.05}
+              min={0}
+              value={state.mezzRatePct}
+              onChange={(e) =>
+                onUpdateState('mezzRatePct', Math.max(0, Number(e.target.value) || 0))
+              }
+              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+            />
+          </div>
+          <div>
+            <label
               htmlFor="fin-months"
               className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
             >
@@ -241,7 +260,27 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               max={15}
               value={state.exitCapRatePct}
               onChange={(e) =>
-                onUpdateState('exitCapRatePct', Math.max(1, Number(e.target.value) || 6))
+                onUpdateState('exitCapRatePct', Math.max(0, Number(e.target.value) || 0))
+              }
+              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="fin-sale"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+            >
+              Exit Sale Cost (%)
+            </label>
+            <input
+              id="fin-sale"
+              type="number"
+              step={0.1}
+              min={0}
+              max={15}
+              value={state.exitSaleCostPct}
+              onChange={(e) =>
+                onUpdateState('exitSaleCostPct', Math.min(15, Math.max(0, Number(e.target.value) || 0)))
               }
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
@@ -267,6 +306,10 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Total A&E, Permits & Soft Costs</dt>
               <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalSoftCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Owner Contingency Reserve</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.ownerReserve)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">FF&E / Specialty Owner Equipment</dt>
