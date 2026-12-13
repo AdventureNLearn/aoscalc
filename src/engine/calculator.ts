@@ -164,6 +164,7 @@ export interface ComputedProjectModel {
   ownerContingency: number;
   ownerReserve: number;
   escalationAllowance: number;
+  effectiveEscalationPct: number;
   approvedChangeOrdersTotal: number;
   approvedChangeOrderDays: number;
   totalHardCost: number;
@@ -688,9 +689,21 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const ownerContingency = roundCents(
     contingencyBase * (Math.max(0, state.ownerContingencyPct) / 100)
   );
-  const escalationAllowance = roundCents(
-    contingencyBase * (Math.max(0, state.escalationPct) / 100)
+  // Issues/Problems Found: Escalation was a flat percent of cost, so a 6-month job and a 48-month job got the same allowance.
+  // Fix/Solution Applied: Compound the annual escalation rate to the midpoint of the construction duration. (Batboy_Supreme)
+  const escalationAnnual = Math.max(0, Number(state.escalationPct) || 0) / 100;
+  // Issues/Problems Found: Approved change-order days were stored and then ignored by the draw schedule and by escalation.
+  // Fix/Solution Applied: Add those days, at 30 days per month, to the duration used for escalation and the draw schedule. (Batboy_Supreme)
+  const approvedScheduleDays = (state.changeOrders || [])
+    .filter((c) => c.status === 'Approved')
+    .reduce((sum, c) => sum + (Number(c.daysAdded) || 0), 0);
+  const scheduledMonths = Math.max(
+    3,
+    Math.min(72, Math.round((Number(state.constMonths) || 24) + approvedScheduleDays / 30))
   );
+  const midpointYears = scheduledMonths / 24;
+  const escalationFactor = Math.pow(1 + escalationAnnual, midpointYears) - 1;
+  const escalationAllowance = roundCents(contingencyBase * escalationFactor);
 
   const approvedCOs = state.changeOrders.filter((c) => c.status === 'Approved');
   const approvedChangeOrdersTotal = roundCents(
@@ -746,7 +759,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       ? Math.max(3.1, Number(state.permRatePct) - 1.75)
       : Math.max(0, Number(state.permRatePct));
 
-  const constMonths = Math.max(3, Math.min(72, Math.round(Number(state.constMonths) || 24)));
+  const constMonths = scheduledMonths;
 
   // Issues/Problems Found: The loan was sized on cost before financing, and construction interest was left for equity to fund, so a 62% LTC label was really about 58% of total development cost.
   // Fix/Solution Applied: Solve interest and origination inside total development cost and size senior and mezzanine debt on that total. Mezzanine interest still accrues on a private loan. (Batboy_Supreme)
@@ -1161,6 +1174,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     ownerContingency,
     ownerReserve,
     escalationAllowance,
+    effectiveEscalationPct: escalationFactor * 100,
     approvedChangeOrdersTotal,
     approvedChangeOrderDays,
     totalHardCost,

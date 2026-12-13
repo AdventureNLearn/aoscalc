@@ -108,7 +108,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             { key: 'designContingencyPct', label: 'Design Contingency (%)' },
             { key: 'constContingencyPct', label: 'Const. Contingency (%)' },
             { key: 'ownerContingencyPct', label: 'Owner Contingency (%)' },
-            { key: 'escalationPct', label: 'Material Escalation (%)' },
+            { key: 'escalationPct', label: 'Annual Material Escalation (%)' },
             { key: 'aeFeePct', label: 'A&E Design Fees (%)' },
             { key: 'permitsInspectionPct', label: 'Permits & Cx/Testing (%)' },
             { key: 'developerFeePct', label: 'Developer Mgmt Fee (%)' },
@@ -280,7 +280,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
-                Material Escalation Allowance ({state.escalationPct}%)
+                Material Escalation (annual {state.escalationPct}%, effective {model.effectiveEscalationPct.toFixed(2)}%)
               </dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrencyFull(model.escalationAllowance)}

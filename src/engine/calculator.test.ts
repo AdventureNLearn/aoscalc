@@ -858,8 +858,29 @@ test('unknown jurisdictions, trade splits, and change-order days stay consistent
 
   const base = createBlankProjectState('TX');
   base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 40000 };
+  base.constMonths = 18;
+  base.changeOrders = [];
+  const withDays = calculateProjectModel({
+    ...base,
+    changeOrders: [{ id: 'x', tradeCode: 'TRD-01', reason: 'delay', amount: 0, daysAdded: 45, status: 'Approved' }],
+  });
+  const withoutDays = calculateProjectModel(base);
+  assert.ok(withDays.drawSchedule.length > withoutDays.drawSchedule.length);
   const messyLot = calculateProjectModel({ ...base, lotAreaSF: Number.NaN, imperviousPct: Number.NaN });
   assert.equal(Number.isFinite(messyLot.peakStormwaterCFS), true);
+});
+
+test('escalation compounds to the construction midpoint instead of a flat percent', () => {
+  const base = createBlankProjectState('TX');
+  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  base.escalationPct = 3.8;
+  const shortJob = calculateProjectModel({ ...base, constMonths: 6 });
+  const midJob = calculateProjectModel({ ...base, constMonths: 18 });
+  const longJob = calculateProjectModel({ ...base, constMonths: 48 });
+  assert.ok(shortJob.escalationAllowance < midJob.escalationAllowance);
+  assert.ok(midJob.escalationAllowance < longJob.escalationAllowance);
+  const flat = roundCents(midJob.burdenedConstructionSubtotal * 0.038);
+  assert.notEqual(midJob.escalationAllowance, flat);
 });
 
 test('capital stack sources equal uses for 1000 seeded inputs', () => {
