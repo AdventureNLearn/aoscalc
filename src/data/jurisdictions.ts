@@ -290,7 +290,9 @@ export const US_JURISDICTIONS: Record<string, USJurisdiction> = {
     reciprocityGroup: 'IBC-2021',
   },
   LA: {
-    code: 'LA', name: 'Louisiana', cci: 0.89, labor: 0.83, tax: 4.45, climate: '2A', seismic: 'A', windMph: 145, frostDepthIn: 6,
+    // Issues/Problems Found: Louisiana state sales tax was still stored as 4.45%, the rate from before January 1, 2025.
+    // Fix/Solution Applied: Set the state rate to 5%, the rate in effect since January 1, 2025 under Act 11 of the 2024 Third Extraordinary Session. (Batboy_Supreme)
+    code: 'LA', name: 'Louisiana', cci: 0.89, labor: 0.83, tax: 5.0, climate: '2A', seismic: 'A', windMph: 145, frostDepthIn: 6,
     adoptedCode: 'LA State Uniform Construction Code / DOTD',
     enforcementModel: 'Statewide Mandatory',
     buildingCodeFamily: 'LSUCC (2021 IBC / IRC / IEBC — Act 12 Statewide)',

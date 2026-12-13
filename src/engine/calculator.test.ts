@@ -770,3 +770,16 @@ test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
 
 
 
+
+test('Louisiana state sales tax is the post-2025 5% rate', () => {
+  assert.equal(US_JURISDICTIONS.LA.tax, 5);
+  const state = createBlankProjectState('LA');
+  assert.equal(state.projectName, '');
+  assert.equal(state.countyName, '');
+  assert.equal(state.cityName, '');
+  assert.equal(state.localTaxAddPct, 0);
+  state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  const model = calculateProjectModel(state);
+  assert.equal(model.localContext.effectiveTaxPct, 5);
+  assert.ok(model.stateSalesTaxAllowance > 0);
+});

@@ -550,7 +550,9 @@ export const LOCAL_AHJ_PROFILES: LocalAhjProfile[] = [
     windMphOverride: 150,
     localStormwaterAuthority: 'New Orleans CZO First-1.25" Green Stormwater Retention + SWBNO',
     defaultCciAdjPct: 2.5,
-    defaultTaxAddPct: 5.0, // 4.45% + 5.0% Orleans = 9.45%
+    // Issues/Problems Found: The Orleans note still added the retired 4.45% state rate to this parish add-on.
+    // Fix/Solution Applied: Dropped that equation. The parish add-on stays 5.0 points on top of the state rate. (Batboy_Supreme)
+    defaultTaxAddPct: 5.0,
     activeMetroTags: [],
     adaptationNote: 'Enforces 150 mph hurricane windborne debris protection, deep friction-pile subsidence foundations, LA OSFM life-safety approval, and New Orleans first-1.25" stormwater retention.',
   },
