@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   ARCHETYPE_LIST,
   ARCHETYPES_BY_SECTOR,
+  CSI_DIVISIONS_META,
   createBlankProjectState,
   createInitialProjectState,
   FACILITY_ARCHETYPES,
@@ -629,5 +630,24 @@ test('regression suite for 5 targeted engine fixes', () => {
   assert.equal(formatCurrencyCompact(15000), '$15,000');
   assert.equal(formatCurrencyCompact(2500000), '$2.50M');
   assert.equal(formatCurrencyCompact(NaN), '$0');
+
+  // Fix 6: Resolve d01 vs gcConditions double-count
+  const initialModel = calculateProjectModel(createInitialProjectState());
+  assert.equal(initialModel.csiTotalsMap.d01, 0, 'csiTotalsMap.d01 must be 0');
+  const d02To40Sum = CSI_DIVISIONS_META.filter((d) => d.key !== 'd01').reduce(
+    (sum, d) => sum + initialModel.csiTotalsMap[d.key],
+    0
+  );
+  assert.equal(
+    Math.round(d02To40Sum),
+    Math.round(initialModel.directTradeSubtotal),
+    'd02-d40 sum must equal directTradeSubtotal when multipliers are 1.0'
+  );
+  assert.equal(
+    Math.round(initialModel.gcConditions),
+    Math.round(initialModel.directTradeSubtotal * (initialModel.activeSlots[0]?.archetype ? (initialModel.activeSlots[0].archetype.weights.d01 ? 0 : 0) : 0) + initialModel.directTradeSubtotal * (createInitialProjectState().gcConditionsPct / 100)),
+    'gcConditions must be applied once on directTradeSubtotal'
+  );
+  assert.ok(initialModel.gcConditions > 0, 'gcConditions must be greater than zero');
 });
 

@@ -34,14 +34,16 @@ export function getTopCsiDriversForArchetype(
   archetype: FacilityArchetype,
   limit = 4
 ): ArchetypeCsiDriver[] {
-  const weightTotal = Object.values(archetype.weights).reduce((a, b) => a + b, 0) || 100;
-  return CSI_DIVISIONS_META.map((div) => ({
-    key: div.key,
-    code: div.code,
-    name: div.name,
-    primaryTrade: div.primaryTrade,
-    sharePct: ((archetype.weights[div.key] || 0) / weightTotal) * 100,
-  }))
+  const { d01: _ignored, ...filteredWeights } = archetype.weights;
+  const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+  return CSI_DIVISIONS_META.filter((div) => div.key !== 'd01')
+    .map((div) => ({
+      key: div.key,
+      code: div.code,
+      name: div.name,
+      primaryTrade: div.primaryTrade,
+      sharePct: ((archetype.weights[div.key] || 0) / weightTotal) * 100,
+    }))
     .filter((d) => d.sharePct > 0)
     .sort((a, b) => b.sharePct - a.sharePct)
     .slice(0, limit);
@@ -320,9 +322,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       totalHeatingMBHSum += slotHeatingMBH;
       totalPeakKVASum += slotPeakKVA;
 
-      // Distribute across CSI divisions 01-48 using archetype weights
-      const weightTotal = Object.values(archetype.weights).reduce((a, b) => a + b, 0) || 100;
+      // Distribute across CSI divisions 02-40 using archetype weights (excluding d01 General Conditions
+      // because Division 01 General Conditions is intentionally excluded from directTradeSubtotal
+      // as it is computed once via gcConditions = directTradeSubtotal * (gcConditionsPct / 100))
+      const { d01: _ignored, ...filteredWeights } = archetype.weights;
+      const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
       CSI_DIVISIONS_META.forEach((div) => {
+        if (div.key === 'd01') {
+          csiTotalsMap.d01 = 0;
+          return;
+        }
         const w = (archetype.weights[div.key] || 0) / weightTotal;
         const mult =
           state.csiUserMultipliers[div.key] !== undefined
@@ -372,24 +381,30 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   );
 
   const csiResults: CSIDivisionResult[] = CSI_DIVISIONS_META.map((d) => {
-    const subtotal = csiTotalsMap[d.key];
+    const subtotal = d.key === 'd01' ? 0 : csiTotalsMap[d.key];
     const sharePct = directTradeSubtotal > 0 ? (subtotal / directTradeSubtotal) * 100 : 0;
     const userMultiplier =
       state.csiUserMultipliers[d.key] !== undefined
         ? Number(state.csiUserMultipliers[d.key])
         : 1.0;
     const effectiveUnitRate =
-      d.unitLabel === 'LS' ? subtotal : d.benchmarkUnitRate * blendedLocationFactor;
+      d.key === 'd01'
+        ? 0
+        : d.unitLabel === 'LS'
+          ? subtotal
+          : d.benchmarkUnitRate * blendedLocationFactor;
     const estimatedQuantity =
-      d.unitLabel === 'LS'
-        ? subtotal > 0
-          ? 1
-          : 0
-        : d.unitLabel === 'Months'
-          ? Math.max(1, state.constMonths)
-          : effectiveUnitRate > 0
-            ? subtotal / effectiveUnitRate
-            : 0;
+      d.key === 'd01'
+        ? 0
+        : d.unitLabel === 'LS'
+          ? subtotal > 0
+            ? 1
+            : 0
+          : d.unitLabel === 'Months'
+            ? Math.max(1, state.constMonths)
+            : effectiveUnitRate > 0
+              ? subtotal / effectiveUnitRate
+              : 0;
 
     return {
       key: d.key,
@@ -403,9 +418,11 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       estimatedQuantity,
       unitLabel: d.unitLabel,
       effectiveUnitRate:
-        d.unitLabel === 'Months' && state.constMonths > 0
-          ? subtotal / state.constMonths
-          : effectiveUnitRate,
+        d.key === 'd01'
+          ? 0
+          : d.unitLabel === 'Months' && state.constMonths > 0
+            ? subtotal / state.constMonths
+            : effectiveUnitRate,
     };
   });
 
