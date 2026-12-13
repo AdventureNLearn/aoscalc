@@ -286,6 +286,199 @@ export interface ComputedProjectModel {
   complianceScorePct: number;
 }
 
+function buildDrawSchedule(
+  totalToDraw: number,
+  equityBudget: number,
+  mezzBudget: number,
+  constMonths: number,
+  seniorRatePct: number,
+  mezzRatePct: number,
+  accrueMezz: boolean
+): { drawSchedule: DrawScheduleRow[]; constructionInterestReserve: number } {
+  const rawWeights: number[] = [];
+  for (let m = 1; m <= constMonths; m++) {
+    const x = (m - 0.5) / constMonths;
+    rawWeights.push(Math.sin(Math.PI * x) + 0.18);
+  }
+  const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
+  const drawSchedule: DrawScheduleRow[] = [];
+  let cumPct = 0;
+  let cumSeniorDebt = 0;
+  let cumMezzDebt = 0;
+  let interestCents = 0;
+  let equityRemainingCents = toCents(equityBudget);
+  let mezzRemainingCents = toCents(mezzBudget);
+  let drawnCents = 0;
+  const targetCents = toCents(totalToDraw);
+
+  for (let m = 1; m <= constMonths; m++) {
+    const frac = rawWeights[m - 1] / sumW;
+    cumPct = Math.min(100, cumPct + frac * 100);
+    let monthlyCents = toCents(totalToDraw * frac);
+    if (m === constMonths) monthlyCents = targetCents - drawnCents;
+    drawnCents += monthlyCents;
+
+    const equityCents = Math.min(equityRemainingCents, Math.max(0, monthlyCents));
+    equityRemainingCents -= equityCents;
+    let rem = monthlyCents - equityCents;
+    const mezzCents = Math.min(mezzRemainingCents, Math.max(0, rem));
+    mezzRemainingCents -= mezzCents;
+    rem -= mezzCents;
+    const seniorCents = Math.max(0, rem);
+    cumSeniorDebt = fromCents(toCents(cumSeniorDebt) + seniorCents);
+    if (accrueMezz) cumMezzDebt = fromCents(toCents(cumMezzDebt) + mezzCents);
+
+    const monthlySeniorInterest = roundCents(cumSeniorDebt * (seniorRatePct / 100 / 12));
+    const monthlyMezzInterest = accrueMezz
+      ? roundCents(cumMezzDebt * (Math.max(0, mezzRatePct) / 100 / 12))
+      : 0;
+    const monthlyInterest = sumMoney([monthlySeniorInterest, monthlyMezzInterest]);
+    interestCents += toCents(monthlyInterest);
+
+    drawSchedule.push({
+      month: m,
+      pctComplete: cumPct,
+      monthlyDraw: fromCents(monthlyCents),
+      equityFunded: fromCents(equityCents),
+      grantOrMezzFunded: fromCents(mezzCents),
+      seniorDebtFunded: fromCents(seniorCents),
+      cumulativeSeniorDebt: cumSeniorDebt,
+      monthlyInterest,
+    });
+  }
+
+  return {
+    drawSchedule,
+    constructionInterestReserve: fromCents(interestCents),
+  };
+}
+
+function unitFinancingLoad(input: {
+  seniorShare: number;
+  mezzShare: number;
+  seniorRatePct: number;
+  mezzRatePct: number;
+  originationFeePct: number;
+  constMonths: number;
+  accrueMezz: boolean;
+}): number {
+  const equityShare = Math.max(0, 1 - input.seniorShare - input.mezzShare);
+  const weights: number[] = [];
+  for (let m = 1; m <= input.constMonths; m++) {
+    const x = (m - 0.5) / input.constMonths;
+    weights.push(Math.sin(Math.PI * x) + 0.18);
+  }
+  const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+  let equityLeft = equityShare;
+  let mezzLeft = input.mezzShare;
+  let cumSenior = 0;
+  let cumMezz = 0;
+  let drawn = 0;
+  let interest = 0;
+  for (let m = 1; m <= input.constMonths; m++) {
+    let draw = weights[m - 1] / sumW;
+    if (m === input.constMonths) draw = 1 - drawn;
+    drawn += draw;
+    const equityFunded = Math.min(equityLeft, Math.max(0, draw));
+    equityLeft -= equityFunded;
+    let rem = draw - equityFunded;
+    const mezzFunded = Math.min(mezzLeft, Math.max(0, rem));
+    mezzLeft -= mezzFunded;
+    rem -= mezzFunded;
+    cumSenior += Math.max(0, rem);
+    if (input.accrueMezz) cumMezz += mezzFunded;
+    interest +=
+      cumSenior * (input.seniorRatePct / 100 / 12) +
+      cumMezz * (input.mezzRatePct / 100 / 12);
+  }
+  const origination = input.seniorShare * (Math.max(0, input.originationFeePct) / 100);
+  return interest + origination;
+}
+
+function solveCapitalStack(input: {
+  preFinanceCost: number;
+  seniorPct: number;
+  mezzPct: number;
+  seniorRatePct: number;
+  mezzRatePct: number;
+  originationFeePct: number;
+  constMonths: number;
+  accrueMezz: boolean;
+}): {
+  seniorDebtAmount: number;
+  mezzOrGrantAmount: number;
+  sponsorEquityAmount: number;
+  originationFees: number;
+  constructionInterestReserve: number;
+  totalDevelopmentCost: number;
+  drawSchedule: DrawScheduleRow[];
+  unsolvable: boolean;
+} {
+  // Issues/Problems Found: Draws were rounded on the pre-financing cost, so the draw total was not the development cost and sources, uses, and draws could miss by a cent.
+  // Fix/Solution Applied: Interest and origination are linear in total cost, so one unit draw gives the load factor k and total cost is pre-financing / (1 - k). Any leftover cent is booked to interest. (Batboy_Supreme)
+  const seniorPct = Math.min(95, Math.max(0, input.seniorPct));
+  const mezzPct = Math.min(Math.max(0, 100 - seniorPct), Math.max(0, input.mezzPct));
+  const seniorShare = seniorPct / 100;
+  const mezzShare = mezzPct / 100;
+  const empty = {
+    seniorDebtAmount: 0,
+    mezzOrGrantAmount: 0,
+    sponsorEquityAmount: 0,
+    originationFees: 0,
+    constructionInterestReserve: 0,
+    totalDevelopmentCost: 0,
+    drawSchedule: [] as DrawScheduleRow[],
+    unsolvable: false,
+  };
+  const preCents = toCents(input.preFinanceCost);
+  if (preCents <= 0) return empty;
+
+  const k = unitFinancingLoad({
+    seniorShare,
+    mezzShare,
+    seniorRatePct: input.seniorRatePct,
+    mezzRatePct: input.mezzRatePct,
+    originationFeePct: input.originationFeePct,
+    constMonths: input.constMonths,
+    accrueMezz: input.accrueMezz,
+  });
+  if (!Number.isFinite(k) || k >= 1) {
+    return { ...empty, unsolvable: true };
+  }
+
+  const tdcCents = toCents(fromCents(preCents) / (1 - k));
+  let seniorCents = toCents(fromCents(tdcCents) * seniorShare);
+  let mezzCents = toCents(fromCents(tdcCents) * mezzShare);
+  if (seniorCents + mezzCents > tdcCents) mezzCents = tdcCents - seniorCents;
+  const equityCents = tdcCents - seniorCents - mezzCents;
+  const originationCents = toCents(fromCents(seniorCents) * (Math.max(0, input.originationFeePct) / 100));
+  const sim = buildDrawSchedule(
+    fromCents(tdcCents),
+    fromCents(equityCents),
+    fromCents(mezzCents),
+    input.constMonths,
+    input.seniorRatePct,
+    input.mezzRatePct,
+    input.accrueMezz
+  );
+  const targetInterestCents = tdcCents - preCents - originationCents;
+  const interestDrift = targetInterestCents - toCents(sim.constructionInterestReserve);
+  if (sim.drawSchedule.length > 0 && interestDrift !== 0) {
+    const last = sim.drawSchedule[sim.drawSchedule.length - 1];
+    last.monthlyInterest = fromCents(toCents(last.monthlyInterest) + interestDrift);
+  }
+  return {
+    seniorDebtAmount: fromCents(seniorCents),
+    mezzOrGrantAmount: fromCents(mezzCents),
+    sponsorEquityAmount: fromCents(equityCents),
+    originationFees: fromCents(originationCents),
+    constructionInterestReserve: fromCents(targetInterestCents),
+    totalDevelopmentCost: fromCents(tdcCents),
+    drawSchedule: sim.drawSchedule,
+    unsolvable: false,
+  };
+}
+
 export function calculateProjectModel(state: ProjectState): ComputedProjectModel {
   const jurisdiction = US_JURISDICTIONS[state.stateCode] || US_JURISDICTIONS.TX;
   const localContext = resolveLocalJurisdiction(state);
@@ -543,14 +736,6 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       Math.max(0, Number(state.operatingReserve))
   );
 
-  const seniorShare = Math.min(95, Math.max(0, Number(state.seniorDebtPct))) / 100;
-  const mezzShare =
-    Math.min(100 - seniorShare * 100, Math.max(0, Number(state.mezzOrGrantPct))) / 100;
-  const equityShare = Math.max(0, 1 - seniorShare - mezzShare);
-
-  const seniorDebtAmount = roundCents(preFinanceCost * seniorShare);
-  const mezzOrGrantAmount = roundCents(preFinanceCost * mezzShare);
-
   const effectiveSeniorRatePct =
     state.fundingMode === 'PUBLIC_BOND'
       ? Math.max(2.8, Number(state.seniorRatePct) - 2.1)
@@ -563,77 +748,25 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   const constMonths = Math.max(3, Math.min(72, Math.round(Number(state.constMonths) || 24)));
 
-  // Generate S-curve weights across constMonths
-  const rawWeights: number[] = [];
-  for (let m = 1; m <= constMonths; m++) {
-    const x = (m - 0.5) / constMonths;
-    const w = Math.sin(Math.PI * x) + 0.18;
-    rawWeights.push(w);
-  }
-  const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
-
-  const drawSchedule: DrawScheduleRow[] = [];
-  let cumPct = 0;
-  let cumSeniorDebt = 0;
-  let cumMezzDebt = 0;
-  let constructionInterestReserve = 0;
-  let equityRemaining = roundCents(preFinanceCost * equityShare);
-  let mezzRemaining = roundCents(mezzOrGrantAmount);
-  let totalDrawnSoFar = 0;
-  const targetPreFinance = roundCents(preFinanceCost);
-
-  for (let m = 1; m <= constMonths; m++) {
-    const frac = rawWeights[m - 1] / sumW;
-    cumPct = Math.min(100, cumPct + frac * 100);
-    let monthlyDraw = roundCents(preFinanceCost * frac);
-    if (m === constMonths) {
-      monthlyDraw = roundCents(targetPreFinance - totalDrawnSoFar);
-    }
-    totalDrawnSoFar = roundCents(totalDrawnSoFar + monthlyDraw);
-
-    // Equity funds first, then Grant/Mezz, then Senior Debt
-    const equityFunded = roundCents(Math.min(equityRemaining, monthlyDraw));
-    equityRemaining = roundCents(Math.max(0, equityRemaining - equityFunded));
-
-    const remAfterEq = roundCents(monthlyDraw - equityFunded);
-    const grantOrMezzFunded = roundCents(Math.min(mezzRemaining, remAfterEq));
-    mezzRemaining = roundCents(Math.max(0, mezzRemaining - grantOrMezzFunded));
-
-    const seniorDebtFunded = roundCents(Math.max(0, remAfterEq - grantOrMezzFunded));
-    cumSeniorDebt = roundCents(cumSeniorDebt + seniorDebtFunded);
-
-    if (state.fundingMode === 'PRIVATE_LOAN') {
-      cumMezzDebt = roundCents(cumMezzDebt + grantOrMezzFunded);
-    }
-
-    const monthlySeniorInterest = roundCents(cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12));
-    const monthlyMezzInterest =
-      state.fundingMode === 'PRIVATE_LOAN'
-        ? roundCents(cumMezzDebt * (Math.max(0, state.mezzRatePct) / 100 / 12))
-        : 0;
-    const monthlyInterest = roundCents(monthlySeniorInterest + monthlyMezzInterest);
-    constructionInterestReserve = roundCents(constructionInterestReserve + monthlyInterest);
-
-    drawSchedule.push({
-      month: m,
-      pctComplete: cumPct,
-      monthlyDraw,
-      equityFunded,
-      grantOrMezzFunded,
-      seniorDebtFunded,
-      cumulativeSeniorDebt: cumSeniorDebt,
-      monthlyInterest,
-    });
-  }
-  constructionInterestReserve = roundCents(constructionInterestReserve);
-
-  const originationFees = seniorDebtAmount * (Math.max(0, state.originationFeePct) / 100);
-  const totalDevelopmentCost =
-    preFinanceCost + constructionInterestReserve + originationFees;
-  const sponsorEquityAmount = Math.max(
-    0,
-    totalDevelopmentCost - seniorDebtAmount - mezzOrGrantAmount
-  );
+  // Issues/Problems Found: The loan was sized on cost before financing, and construction interest was left for equity to fund, so a 62% LTC label was really about 58% of total development cost.
+  // Fix/Solution Applied: Solve interest and origination inside total development cost and size senior and mezzanine debt on that total. Mezzanine interest still accrues on a private loan. (Batboy_Supreme)
+  const capitalStack = solveCapitalStack({
+    preFinanceCost,
+    seniorPct: Number(state.seniorDebtPct) || 0,
+    mezzPct: Number(state.mezzOrGrantPct) || 0,
+    seniorRatePct: effectiveSeniorRatePct,
+    mezzRatePct: Math.max(0, Number(state.mezzRatePct) || 0),
+    originationFeePct: Math.max(0, Number(state.originationFeePct) || 0),
+    constMonths,
+    accrueMezz: state.fundingMode === 'PRIVATE_LOAN',
+  });
+  const seniorDebtAmount = capitalStack.seniorDebtAmount;
+  const mezzOrGrantAmount = capitalStack.mezzOrGrantAmount;
+  const sponsorEquityAmount = capitalStack.sponsorEquityAmount;
+  const originationFees = capitalStack.originationFees;
+  const constructionInterestReserve = capitalStack.constructionInterestReserve;
+  const totalDevelopmentCost = capitalStack.totalDevelopmentCost;
+  const drawSchedule = capitalStack.drawSchedule;
 
   // Permanent Takeout Debt Service
   const rPermMonth = effectivePermRatePct / 100 / 12;

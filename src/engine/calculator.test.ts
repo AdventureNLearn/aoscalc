@@ -748,10 +748,13 @@ test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
   assert.notEqual(stdModel.totalHardCost, simpleModel.totalHardCost);
   assert.notEqual(stdModel.aeFees, simpleModel.aeFees);
 
-  // S-Curve cent reconciliation: sum(monthlyDraw) === preFinanceCost to exact cent
-  const preFin = comModel.preFinanceCost;
-  const drawSum = comModel.drawSchedule.reduce((s, r) => roundCents(s + r.monthlyDraw), 0);
-  assert.equal(drawSum, preFin);
+  // S-Curve cent reconciliation: sum(monthlyDraw) === total development cost to the cent
+  const drawSum = sumMoney(comModel.drawSchedule.map((r) => r.monthlyDraw));
+  assert.equal(drawSum, comModel.totalDevelopmentCost);
+  assert.equal(
+    sumMoney([comModel.preFinanceCost, comModel.constructionInterestReserve, comModel.originationFees]),
+    comModel.totalDevelopmentCost
+  );
 
   // Zero-debt DSCR guard
   const nodebtState = createBlankProjectState('TX');
@@ -815,6 +818,33 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
   assert.equal(exported.intRes, model.constructionInterestReserve);
   assert.equal(exported.srLoan, model.seniorDebtAmount);
   assert.equal(exported.y2NOI, model.year2Summary.noi);
+  assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+    model.totalDevelopmentCost
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+    model.constructionInterestReserve
+  );
+  const withoutMezz = calculateProjectModel({ ...state, mezzOrGrantPct: 0 });
+  assert.ok(model.constructionInterestReserve > withoutMezz.constructionInterestReserve);
+  assert.ok((model.annualPermanentDebtService ?? 0) > (withoutMezz.annualPermanentDebtService ?? 0));
+  const uses = sumMoney([
+    model.totalHardCost,
+    model.ownerReserve,
+    model.totalSoftCost,
+    state.landCost,
+    state.ffeCost,
+    state.operatingReserve,
+    model.originationFees,
+    model.constructionInterestReserve,
+  ]);
+  assert.equal(uses, model.totalDevelopmentCost);
+  assert.equal(
+    sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+    model.totalDevelopmentCost
+  );
 });
 
 test('unknown jurisdictions, trade splits, and change-order days stay consistent', () => {
@@ -830,4 +860,64 @@ test('unknown jurisdictions, trade splits, and change-order days stay consistent
   base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 40000 };
   const messyLot = calculateProjectModel({ ...base, lotAreaSF: Number.NaN, imperviousPct: Number.NaN });
   assert.equal(Number.isFinite(messyLot.peakStormwaterCFS), true);
+});
+
+test('capital stack sources equal uses for 1000 seeded inputs', () => {
+  const rand = (seed => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  })(20261213);
+  const extreme = createBlankProjectState('TX');
+  extreme.useTypes[0] = { ...extreme.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  extreme.landCost = 5_000_000;
+  extreme.seniorDebtPct = 95;
+  extreme.mezzOrGrantPct = 5;
+  extreme.seniorRatePct = 25;
+  extreme.mezzRatePct = 30;
+  extreme.constMonths = 72;
+  extreme.originationFeePct = 1;
+  const cases = [extreme];
+  for (let i = 0; i < 999; i++) {
+    const state = createBlankProjectState('TX');
+    state.useTypes[0] = {
+      ...state.useTypes[0],
+      active: true,
+      type: 'Commercial_Office',
+      gsf: Math.round(1000 + rand() * 500000),
+    };
+    state.landCost = Math.round(rand() * 20_000_000);
+    state.seniorDebtPct = Math.round(rand() * 95);
+    state.mezzOrGrantPct = Math.round(rand() * Math.max(0, 100 - state.seniorDebtPct));
+    state.seniorRatePct = rand() * 25;
+    state.mezzRatePct = rand() * 30;
+    state.constMonths = 3 + Math.floor(rand() * 70);
+    state.originationFeePct = rand() * 3;
+    state.fundingMode = rand() < 0.5 ? 'PRIVATE_LOAN' : 'PUBLIC_BOND';
+    cases.push(state);
+  }
+  for (const state of cases) {
+    const model = calculateProjectModel(state);
+    assert.equal(
+      sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney([
+        model.preFinanceCost,
+        model.constructionInterestReserve,
+        model.originationFees,
+      ]),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+      model.constructionInterestReserve
+    );
+  }
 });
