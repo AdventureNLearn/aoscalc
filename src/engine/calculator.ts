@@ -939,8 +939,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // Facility Asset Lifecycle CapEx Schedule
   const capExSchedule = CAPEX_ASSET_CLASSES.map((c) => {
-    const replacementCost = totalHardCost * (c.shareOfHardCostPct / 100);
-    const annualReserve = replacementCost / Math.max(1, c.usefulLifeYears);
+    const replacementCost = roundCents(totalHardCost * (c.shareOfHardCostPct / 100));
+    const annualReserve = roundCents(replacementCost / Math.max(1, c.usefulLifeYears));
     return {
       id: c.id,
       assetClass: c.assetClass,
@@ -950,7 +950,12 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       pmFrequency: c.pmFrequency,
     };
   });
-  const annualCapExReserveTotal = capExSchedule.reduce((s, c) => s + c.annualReserve, 0);
+  // Issues/Problems Found: Capital-reserve lines were fractional, so a year of monthly reserves did not add back to the annual reserve.
+  // Fix/Solution Applied: Round each reserve to the cent, then put the leftover cents on the last month of each year. (Batboy_Supreme)
+  const annualCapExReserveTotal = sumMoney(capExSchedule.map((c) => c.annualReserve));
+  const annualCapExCents = toCents(annualCapExReserveTotal);
+  const capExMonthlyCents = Math.trunc(annualCapExCents / 12);
+  const capExRemainderCents = annualCapExCents - capExMonthlyCents * 12;
 
   // 24-Month Operations, Maintenance & Financial Projection
   const months24: MonthlyProjectionRow[] = [];
@@ -1009,15 +1014,18 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     });
 
     const blendedOccupancyPct = totalGSF > 0 ? weightedOccSum / totalGSF : 0;
-    const capExReserve = annualCapExReserveTotal / 12;
+    const capExReserve = fromCents(
+      capExMonthlyCents + (m === 12 || m === 24 ? capExRemainderCents : 0)
+    );
+    // Issues/Problems Found: The capital reserve was deducted inside NOI, and exit value was a gross cap rate with no sale cost.
+    // Fix/Solution Applied: NOI is income after operating expenses and maintenance. The reserve and debt service come off below NOI, and sale cost comes off the cap-rate value. (Batboy_Supreme)
     const netOperatingIncome = sumMoney([
       effectiveGrossIncome,
       -operatingExpenses,
       -maintenanceCost,
-      -capExReserve,
     ]);
     const debtService = monthlyPermanentDebtService;
-    const netCashFlow = sumMoney([netOperatingIncome, -debtService]);
+    const netCashFlow = sumMoney([netOperatingIncome, -capExReserve, -debtService]);
     cumulativeCashFlow = sumMoney([cumulativeCashFlow, netCashFlow]);
     const hasDebtServiceMonthly = debtService > 0;
     const dscr = hasDebtServiceMonthly ? netOperatingIncome / debtService : 0;
@@ -1062,8 +1070,12 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     totalDevelopmentCost > 0 ? (year2Summary.noi / totalDevelopmentCost) * 100 : 0;
   const hasDebtService = annualPermanentDebtService > 0;
   const year2DSCR = hasDebtService ? year2Summary.noi / annualPermanentDebtService : 0;
+  const saleCostPct = Math.min(100, Math.max(0, Number(state.exitSaleCostPct) || 0));
+  const capRate = Number(state.exitCapRatePct);
   const impliedStabilizedValue =
-    state.exitCapRatePct > 0 ? year2Summary.noi / (state.exitCapRatePct / 100) : 0;
+    Number.isFinite(capRate) && capRate > 0
+      ? roundCents((year2Summary.noi / (capRate / 100)) * (1 - saleCostPct / 100))
+      : 0;
 
   // Readiness & Quality Metrics
   const openRedlines = state.redlines.filter((r) => r.status !== 'Closed');

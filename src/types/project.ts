@@ -384,6 +384,7 @@ export interface ProjectState {
   permRatePct: number;
   permAmortYrs: number;
   exitCapRatePct: number;
+  exitSaleCostPct: number;
   constMonths: number;
   operatingReserve: number;
   // 24-Month Projection parameters

@@ -942,3 +942,48 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
     );
   }
 });
+
+test('capital reserve sits below NOI and sale cost is deducted from exit value', () => {
+  const state = createInitialProjectState();
+  const model = calculateProjectModel(state);
+  const year2 = model.year2Summary;
+  assert.equal(year2.noi, sumMoney([year2.egi, -year2.opEx, -year2.maintenance]));
+  assert.ok(year2.debtService != null && year2.netCashFlow != null);
+  assert.equal(year2.netCashFlow, sumMoney([year2.noi, -year2.capEx, -year2.debtService]));
+  const gross = year2.noi / (state.exitCapRatePct / 100);
+  assert.equal(model.impliedStabilizedValue, roundCents(gross * (1 - state.exitSaleCostPct / 100)));
+  assert.equal(state.exitSaleCostPct, 2);
+  assert.ok(model.impliedStabilizedValue < gross);
+});
+
+test('default rent is not indexed by the construction cost factor', () => {
+  const tx = createBlankProjectState('TX');
+  tx.useTypes[0] = { ...tx.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  const txModel = calculateProjectModel(tx);
+  const caModel = calculateProjectModel({ ...tx, stateCode: 'CA' });
+  const baseRev = txModel.activeSlots[0].archetype.defaultRevPerSFAnnual;
+  assert.equal(txModel.activeSlots[0].effectiveRevRateSF, baseRev);
+  assert.equal(caModel.activeSlots[0].effectiveRevRateSF, baseRev);
+  assert.equal(caModel.year2Summary.egi, txModel.year2Summary.egi);
+  assert.ok(caModel.totalHardCost > txModel.totalHardCost);
+  const custom = calculateProjectModel({
+    ...tx,
+    useTypes: tx.useTypes.map((slot, index) =>
+      index === 0 ? { ...slot, customRevRateSF: 60 } : slot
+    ),
+  });
+  assert.equal(custom.activeSlots[0].effectiveRevRateSF, 60);
+});
+
+test('entered contingency percentages are used in every phase', () => {
+  const base = createBlankProjectState('TX');
+  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  const early = calculateProjectModel({ ...base, currentPhase: '01_Conception_And_Feasibility' });
+  const documents = calculateProjectModel({
+    ...base,
+    currentPhase: '04_Construction_Documents_And_Blueprint_Review',
+  });
+  const turnover = calculateProjectModel({ ...base, currentPhase: '09_Turnover_And_24Month_Operations' });
+  assert.equal(documents.designContingency, early.designContingency);
+  assert.equal(turnover.totalHardCost, early.totalHardCost);
+});
