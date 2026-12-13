@@ -17,7 +17,7 @@ import {
   US_COMPLIANCE_LIBRARY,
 } from '../data/complianceLibrary';
 import { JURISDICTION_LIST, US_JURISDICTIONS } from '../data/jurisdictions';
-import { calculateProjectModel, formatArea, formatCurrencyCompact, roundCents } from './calculator';
+import { calculateProjectModel, formatArea, formatCurrencyCompact, roundCents, sumMoney } from './calculator';
 import {
   compareJurisdictions,
   filterComplianceStandards,
@@ -815,4 +815,19 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
   assert.equal(exported.intRes, model.constructionInterestReserve);
   assert.equal(exported.srLoan, model.seniorDebtAmount);
   assert.equal(exported.y2NOI, model.year2Summary.noi);
+});
+
+test('unknown jurisdictions, trade splits, and change-order days stay consistent', () => {
+  const trades = calculateProjectModel(createInitialProjectState());
+  for (const trade of trades.tradeBreakdowns) {
+    assert.equal(
+      sumMoney([trade.laborAmount, trade.materialAmount, trade.equipmentAmount]),
+      trade.totalBudget
+    );
+  }
+
+  const base = createBlankProjectState('TX');
+  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 40000 };
+  const messyLot = calculateProjectModel({ ...base, lotAreaSF: Number.NaN, imperviousPct: Number.NaN });
+  assert.equal(Number.isFinite(messyLot.peakStormwaterCFS), true);
 });

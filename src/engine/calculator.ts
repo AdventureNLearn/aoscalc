@@ -670,18 +670,20 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     estParkingStalls > 0 ? Math.max(1, Math.ceil(estParkingStalls * 0.04)) : 0;
   const adaVanSpaces = adaParkingTotal > 0 ? Math.max(1, Math.ceil(adaParkingTotal / 6)) : 0;
 
-  const imperviousAreaSF =
-    Math.max(0, state.lotAreaSF) * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
+  // Issues/Problems Found: A non-numeric site area made stormwater flow NaN.
+  // Fix/Solution Applied: Treat a non-numeric lot area as zero before the runoff math. (Batboy_Supreme)
+  const lotAreaSF = Math.max(0, Number.isFinite(Number(state.lotAreaSF)) ? Number(state.lotAreaSF) : 0);
+  const imperviousPct = Math.min(100, Math.max(0, Number.isFinite(Number(state.imperviousPct)) ? Number(state.imperviousPct) : 0));
+  const imperviousAreaSF = lotAreaSF * (imperviousPct / 100);
   const imperviousAcres = imperviousAreaSF / 43560;
-  const runoffCoefficientC =
-    0.15 + 0.75 * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
-  const peakStormwaterCFS =
-    runoffCoefficientC *
-    Math.max(0.1, state.designRainfallInHr) *
-    (Math.max(0, state.lotAreaSF) / 43560);
+  const runoffCoefficientC = 0.15 + 0.75 * (imperviousPct / 100);
+  const designRain = Number.isFinite(Number(state.designRainfallInHr))
+    ? Math.max(0.1, Number(state.designRainfallInHr))
+    : 0.1;
+  const peakStormwaterCFS = runoffCoefficientC * designRain * (lotAreaSF / 43560);
   const requiredDetentionCF = peakStormwaterCFS * 3600 * 0.38;
   const requiredDetentionGallons = requiredDetentionCF * 7.48052;
-  const npdesPermitRequired = state.lotAreaSF >= 43560;
+  const npdesPermitRequired = lotAreaSF >= 43560;
 
   const weeklyIrrigationGallons =
     Math.max(0, state.irrigatedLandscapeSF) * 0.623 * 1.25;
@@ -736,9 +738,18 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const tradeBreakdowns = TRADES_MASTER_LIST.map((t) => {
     const totalBudget = roundCents(t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0));
     const adjustedCrewRateHr = t.baseCrewRateHr * localContext.effectiveLabor;
-    const laborAmount = roundCents(totalBudget * (t.laborSharePct / 100));
-    const materialAmount = roundCents(totalBudget * (t.materialSharePct / 100));
-    const equipmentAmount = roundCents(totalBudget * (t.equipmentSharePct / 100));
+    // Issues/Problems Found: Labor, material, and equipment were each rounded, so the three lines could miss the trade budget by a cent.
+    // Fix/Solution Applied: Put the leftover cent on the largest of the three lines. (Batboy_Supreme)
+    let laborAmount = roundCents(totalBudget * (t.laborSharePct / 100));
+    let materialAmount = roundCents(totalBudget * (t.materialSharePct / 100));
+    let equipmentAmount = roundCents(totalBudget * (t.equipmentSharePct / 100));
+    const splitDrift = toCents(totalBudget) - toCents(laborAmount) - toCents(materialAmount) - toCents(equipmentAmount);
+    if (splitDrift !== 0) {
+      const largest = Math.max(laborAmount, materialAmount, equipmentAmount);
+      if (largest === laborAmount) laborAmount = fromCents(toCents(laborAmount) + splitDrift);
+      else if (largest === materialAmount) materialAmount = fromCents(toCents(materialAmount) + splitDrift);
+      else equipmentAmount = fromCents(toCents(equipmentAmount) + splitDrift);
+    }
     const estCrewHours = adjustedCrewRateHr > 0 ? laborAmount / adjustedCrewRateHr : 0;
 
     const matchingBids = awardedBids.filter((b) => b.tradeCode === t.tradeCode);
@@ -820,23 +831,27 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       );
       weightedOccSum += occPct * slot.gsf;
 
-      const potRev = ((slot.nsf * slot.effectiveRevRateSF) / 12) * revEscalation;
-      const effRev = potRev * (occPct / 100);
-      const opEx =
+      // Issues/Problems Found: Monthly revenue, operating cost, and maintenance were summed from fractional cents, so the year did not equal the months.
+      // Fix/Solution Applied: Round each slot line to the cent before it is added into the month. (Batboy_Supreme)
+      const potRev = roundCents(((slot.nsf * slot.effectiveRevRateSF) / 12) * revEscalation);
+      const effRev = roundCents(potRev * (occPct / 100));
+      const opEx = roundCents(
         ((slot.gsf * slot.effectiveOpExSF) / 12) *
-        (0.65 + 0.35 * (occPct / 100)) *
-        opExEscalation *
-        localContext.effectiveCci;
-      const maint =
+          (0.65 + 0.35 * (occPct / 100)) *
+          opExEscalation *
+          localContext.effectiveCci
+      );
+      const maint = roundCents(
         ((slot.gsf * slot.effectiveMaintSF) / 12) *
-        postWarrantyMult *
-        opExEscalation *
-        localContext.effectiveLabor;
+          postWarrantyMult *
+          opExEscalation *
+          localContext.effectiveLabor
+      );
 
-      grossPotentialRevenue += potRev;
-      effectiveGrossIncome += effRev;
-      operatingExpenses += opEx;
-      maintenanceCost += maint;
+      grossPotentialRevenue = sumMoney([grossPotentialRevenue, potRev]);
+      effectiveGrossIncome = sumMoney([effectiveGrossIncome, effRev]);
+      operatingExpenses = sumMoney([operatingExpenses, opEx]);
+      maintenanceCost = sumMoney([maintenanceCost, maint]);
 
       slotBreakdown[slot.id] = {
         occupancyPct: occPct,
@@ -849,11 +864,15 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
     const blendedOccupancyPct = totalGSF > 0 ? weightedOccSum / totalGSF : 0;
     const capExReserve = annualCapExReserveTotal / 12;
-    const netOperatingIncome =
-      effectiveGrossIncome - operatingExpenses - maintenanceCost - capExReserve;
+    const netOperatingIncome = sumMoney([
+      effectiveGrossIncome,
+      -operatingExpenses,
+      -maintenanceCost,
+      -capExReserve,
+    ]);
     const debtService = monthlyPermanentDebtService;
-    const netCashFlow = netOperatingIncome - debtService;
-    cumulativeCashFlow += netCashFlow;
+    const netCashFlow = sumMoney([netOperatingIncome, -debtService]);
+    cumulativeCashFlow = sumMoney([cumulativeCashFlow, netCashFlow]);
     const hasDebtServiceMonthly = debtService > 0;
     const dscr = hasDebtServiceMonthly ? netOperatingIncome / debtService : 0;
 
@@ -875,33 +894,20 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     });
   }
 
-  const sumYear = (rows: MonthlyProjectionRow[]) =>
-    rows.reduce(
-      (acc, r) => ({
-        grossPotentialRev: acc.grossPotentialRev + r.grossPotentialRevenue,
-        egi: acc.egi + r.effectiveGrossIncome,
-        opEx: acc.opEx + r.operatingExpenses,
-        maintenance: acc.maintenance + r.maintenanceCost,
-        capEx: acc.capEx + r.capExReserve,
-        noi: acc.noi + r.netOperatingIncome,
-        debtService: acc.debtService + r.debtService,
-        netCashFlow: acc.netCashFlow + r.netCashFlow,
-      }),
-      {
-        grossPotentialRev: 0,
-        egi: 0,
-        opEx: 0,
-        maintenance: 0,
-        capEx: 0,
-        noi: 0,
-        debtService: 0,
-        netCashFlow: 0,
-      }
-    );
+  const sumYear = (rows: MonthlyProjectionRow[]) => ({
+    grossPotentialRev: sumMoney(rows.map((r) => r.grossPotentialRevenue)),
+    egi: sumMoney(rows.map((r) => r.effectiveGrossIncome)),
+    opEx: sumMoney(rows.map((r) => r.operatingExpenses)),
+    maintenance: sumMoney(rows.map((r) => r.maintenanceCost)),
+    capEx: sumMoney(rows.map((r) => r.capExReserve)),
+    noi: sumMoney(rows.map((r) => r.netOperatingIncome)),
+    debtService: sumMoney(rows.map((r) => r.debtService)),
+    netCashFlow: sumMoney(rows.map((r) => r.netCashFlow)),
+  });
 
   const year1Summary = sumYear(months24.slice(0, 12));
   const year2Summary = sumYear(months24.slice(12, 24));
-  const twoYearCumulativeNOI = year1Summary.noi + year2Summary.noi;
+  const twoYearCumulativeNOI = sumMoney([year1Summary.noi, year2Summary.noi]);
 
   const firstPos = months24.find((r) => r.netCashFlow >= 0);
   const breakevenMonth = firstPos ? firstPos.month : null;
@@ -1100,8 +1106,23 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   };
 }
 
+export function toCents(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100);
+}
+
+export function fromCents(cents: number): number {
+  return cents / 100;
+}
+
 export function roundCents(n: number): number {
-  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+  return fromCents(toCents(n));
+}
+
+export function sumMoney(values: number[]): number {
+  let cents = 0;
+  for (const value of values) cents += toCents(value);
+  return fromCents(cents);
 }
 
 export function formatCurrencyCompact(value: number): string {
