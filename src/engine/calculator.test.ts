@@ -697,4 +697,76 @@ test('regression suite for 4 targeted engine improvements', () => {
   assert.equal(cModel.totalSoftCost, roundCents(cModel.totalSoftCost));
 });
 
+test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
+  // 1. Residential single-family fixture
+  const resState = createBlankProjectState('TX');
+  resState.useTypes[0] = { ...resState.useTypes[0], active: true, type: 'Residential_Single', gsf: 3500 };
+  resState.markupBasisMode = 'STANDARD_COMMERCIAL';
+  const resModel = calculateProjectModel(resState);
+  assert.ok(resModel.directTradeSubtotal > 0);
+  assert.ok(resModel.burdenedConstructionSubtotal > resModel.directTradeSubtotal);
+  assert.ok(resModel.ownerReserve > 0);
+
+  // 2. Commercial office fixture with storiesBelow >= 1, PRIVATE_LOAN, mezz
+  const comState = createBlankProjectState('NY');
+  comState.useTypes[0] = { ...comState.useTypes[0], active: true, type: 'Commercial_Office', gsf: 75000 };
+  comState.storiesAbove = 5;
+  comState.storiesBelow = 1;
+  comState.fundingMode = 'PRIVATE_LOAN';
+  comState.mezzOrGrantPct = 10;
+  comState.mezzRatePct = 9.0;
+  comState.markupBasisMode = 'STANDARD_COMMERCIAL';
+  const comModel = calculateProjectModel(comState);
+  assert.ok(comModel.belowGradeExcavationCY > 0);
+  assert.ok(comModel.constructionInterestReserve > 0);
+
+  // 3. Healthcare hospital fixture
+  const hcState = createBlankProjectState('FL');
+  hcState.useTypes[0] = { ...hcState.useTypes[0], active: true, type: 'Healthcare_Hospital', gsf: 120000 };
+  const hcModel = calculateProjectModel(hcState);
+  assert.ok(hcModel.totalHardCost > 0);
+  assert.ok(hcModel.totalSoftCost > 0);
+
+  // 4. Science / Industrial fixture (Lab_LifeScience)
+  const indState = createBlankProjectState('CA');
+  indState.useTypes[0] = { ...indState.useTypes[0], active: true, type: 'Lab_LifeScience', gsf: 50000 };
+  const indModel = calculateProjectModel(indState);
+  assert.ok(indModel.totalDevelopmentCost > indModel.totalHardCost);
+
+  // 5. Heavy Civil fixture (totalBuildingGSF === 0, PUBLIC_BOND)
+  const civilFixtureState = createBlankProjectState('TX');
+  civilFixtureState.useTypes[0] = { ...civilFixtureState.useTypes[0], active: true, type: 'Bridge_Highway', gsf: 60000 };
+  civilFixtureState.fundingMode = 'PUBLIC_BOND';
+  const civilFixModel = calculateProjectModel(civilFixtureState);
+  assert.equal(civilFixModel.totalBuildingGSF, 0);
+  assert.equal(civilFixModel.stateSalesTaxAllowance, 0);
+
+  // STANDARD_COMMERCIAL vs SIMPLE_DIRECT delta (Owner Contingency does not inflate A&E soft fees in Standard Commercial)
+  const stdModel = calculateProjectModel({ ...comState, markupBasisMode: 'STANDARD_COMMERCIAL' });
+  const simpleModel = calculateProjectModel({ ...comState, markupBasisMode: 'SIMPLE_DIRECT' });
+  assert.notEqual(stdModel.totalHardCost, simpleModel.totalHardCost);
+  assert.notEqual(stdModel.aeFees, simpleModel.aeFees);
+
+  // S-Curve cent reconciliation: sum(monthlyDraw) === preFinanceCost to exact cent
+  const preFin = comModel.preFinanceCost;
+  const drawSum = comModel.drawSchedule.reduce((s, r) => roundCents(s + r.monthlyDraw), 0);
+  assert.equal(drawSum, preFin);
+
+  // Zero-debt DSCR guard
+  const nodebtState = createBlankProjectState('TX');
+  nodebtState.useTypes[0] = { ...nodebtState.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  nodebtState.seniorDebtPct = 0;
+  nodebtState.mezzOrGrantPct = 0;
+  const nodebtModel = calculateProjectModel(nodebtState);
+  assert.equal(nodebtModel.hasDebtService, false);
+  assert.equal(nodebtModel.year2DSCR, 0);
+
+  console.log('Golden Fixture 1 (Residential):', { direct: resModel.directTradeSubtotal, hard: resModel.totalHardCost, tdc: resModel.totalDevelopmentCost });
+  console.log('Golden Fixture 2 (Commercial):', { direct: comModel.directTradeSubtotal, hard: comModel.totalHardCost, tdc: comModel.totalDevelopmentCost });
+  console.log('Golden Fixture 3 (Healthcare):', { direct: hcModel.directTradeSubtotal, hard: hcModel.totalHardCost, tdc: hcModel.totalDevelopmentCost });
+  console.log('Golden Fixture 4 (Science/Industrial):', { direct: indModel.directTradeSubtotal, hard: indModel.totalHardCost, tdc: indModel.totalDevelopmentCost });
+  console.log('Golden Fixture 5 (Heavy Civil):', { direct: civilFixModel.directTradeSubtotal, hard: civilFixModel.totalHardCost, tdc: civilFixModel.totalDevelopmentCost });
+});
+
+
 

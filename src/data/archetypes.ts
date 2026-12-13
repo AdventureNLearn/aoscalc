@@ -1169,6 +1169,7 @@ export function createInitialProjectState(): ProjectState {
     irrigatedLandscapeSF: 185000,
     designRainfallInHr: 4.5,
     soilBearingPSF: 4500,
+    markupBasisMode: 'STANDARD_COMMERCIAL',
     gcConditionsPct: 7.0,
     gcFeePct: 4.75,
     insuranceBondPct: 2.15,

@@ -373,7 +373,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
 
       {/* S-Curve Construction Draw Schedule */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
-        <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
             S-Curve Monthly Construction Draw & Interest Accrual Schedule ({model.drawSchedule.length}{' '}
             Months)
@@ -383,6 +383,9 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             {formatCurrencyFull(model.constructionInterestReserve)}
           </span>
         </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+          Note: Construction interest is calculated as simple (non-compounding) monthly accrual on end-of-month cumulative debt balances.
+        </p>
 
         <div className="overflow-x-auto max-h-96">
           <table className="w-full text-left text-xs border-collapse">

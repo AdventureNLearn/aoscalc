@@ -39,7 +39,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
     <div className="space-y-6">
       {/* Global Estimating & Industry Markup Parameters */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Customizable Estimating Markups, Contingencies & Soft Cost Parameters
@@ -53,14 +53,51 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
               <span className="font-mono font-semibold">{model.jurisdiction.tax}%</span>
             </p>
           </div>
-          <button
-            type="button"
-            onClick={resetMultipliers}
-            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 self-start"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Division Multipliers</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
+              <button
+                type="button"
+                onClick={() => onUpdateState('markupBasisMode', 'STANDARD_COMMERCIAL')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                  (state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'STANDARD_COMMERCIAL'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Standard Commercial (Burdened)
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateState('markupBasisMode', 'SIMPLE_DIRECT')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                  state.markupBasisMode === 'SIMPLE_DIRECT'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Simple Direct-Trade
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={resetMultipliers}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+        <div className={`mb-4 px-3 py-2 rounded text-xs border ${
+          (state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'STANDARD_COMMERCIAL'
+            ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300'
+            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+        }`}>
+          <b>Active Markup Basis:</b> {(state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'STANDARD_COMMERCIAL' ? (
+            <span>Standard Commercial (Burdened Basis) — Contingencies and escalation apply to Burdened Construction Subtotal (Trades + GC + Bonds + Tax). Owner Contingency is carried separately below Hard Cost as an Owner Reserve so it does not inflate Contractor GMP or % of Hard Cost A&amp;E/Soft fees.</span>
+          ) : (
+            <span>Simple Direct-Trade Basis — Contingencies apply to raw direct trades only, and Owner Contingency is bundled inside Total Hard Construction Cost.</span>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -225,13 +262,19 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                 {formatCurrencyFull(model.stateSalesTaxAllowance)}
               </dd>
             </div>
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between font-semibold">
+              <dt className="text-slate-700 dark:text-slate-300">Burdened Construction Subtotal</dt>
+              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.burdenedConstructionSubtotal)}</dd>
+            </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
-                Design, Construction & Owner Contingencies
+                Design, Construction {((state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'SIMPLE_DIRECT') ? '& Owner' : ''} Contingencies
               </dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrencyFull(
-                  model.designContingency + model.constContingency + model.ownerContingency
+                  model.designContingency +
+                    model.constContingency +
+                    (((state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'SIMPLE_DIRECT') ? model.ownerContingency : 0)
                 )}
               </dd>
             </div>
@@ -255,6 +298,12 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                 {formatCurrencyFull(model.totalHardCost)}
               </dd>
             </div>
+            {(state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'STANDARD_COMMERCIAL' && (
+              <div className="flex justify-between pt-1.5 text-xs text-amber-700 dark:text-amber-400 font-medium">
+                <dt>+ Owner Contingency Reserve (Carried Separately)</dt>
+                <dd className="font-mono tabular-nums">{formatCurrencyFull(model.ownerReserve)}</dd>
+              </div>
+            )}
           </dl>
         </section>
 

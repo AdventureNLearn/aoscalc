@@ -336,6 +336,8 @@ export interface ComplianceStandard {
   crossRefNote: string;
 }
 
+export type MarkupBasisMode = 'STANDARD_COMMERCIAL' | 'SIMPLE_DIRECT';
+
 export interface ProjectState {
   projectName: string;
   stateCode: string;
@@ -359,6 +361,7 @@ export interface ProjectState {
   designRainfallInHr: number;
   soilBearingPSF: number;
   // Cost & Markup settings
+  markupBasisMode?: MarkupBasisMode;
   gcConditionsPct: number;
   gcFeePct: number;
   insuranceBondPct: number;

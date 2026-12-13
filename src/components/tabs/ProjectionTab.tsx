@@ -192,7 +192,7 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-slate-500 dark:text-slate-400">Cash Breakeven / Exit Value</div>
+            <div className="text-slate-500 dark:text-slate-400">Monthly Operating Breakeven / Exit Value</div>
             <div className="font-mono tabular-nums font-bold text-sm mt-0.5">
               {model.breakevenMonth ? `Month ${model.breakevenMonth}` : 'Post-M24'} ·{' '}
               {formatCurrencyCompact(model.impliedStabilizedValue)}
@@ -300,7 +300,7 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
                       {formatCurrencyFull(row.netCashFlow)}
                     </td>
                     <td className="py-2 pl-2 text-right font-mono tabular-nums">
-                      {row.dscr.toFixed(2)}x
+                      {model.hasDebtService ? `${row.dscr.toFixed(2)}x` : 'N/A (No Debt)'}
                     </td>
                   </tr>
                 ))}

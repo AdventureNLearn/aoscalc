@@ -17,6 +17,7 @@ import { ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj'
 import {
   CSIDivisionKey,
   FacilityArchetype,
+  MarkupBasisMode,
   ProjectState,
   USJurisdiction,
   UseTypeSlot,
@@ -142,6 +143,8 @@ export interface ComputedProjectModel {
   csiResults: CSIDivisionResult[];
   csiTotalsMap: Record<CSIDivisionKey, number>;
   directTradeSubtotal: number;
+  markupBasisMode: MarkupBasisMode;
+  burdenedConstructionSubtotal: number;
   gcConditions: number;
   gcFee: number;
   insuranceAndBonding: number;
@@ -149,6 +152,7 @@ export interface ComputedProjectModel {
   designContingency: number;
   constContingency: number;
   ownerContingency: number;
+  ownerReserve: number;
   escalationAllowance: number;
   approvedChangeOrdersTotal: number;
   approvedChangeOrderDays: number;
@@ -255,6 +259,7 @@ export interface ComputedProjectModel {
   breakevenMonth: number | null;
   stabilizedYieldOnCostPct: number;
   year2DSCR: number;
+  hasDebtService: boolean;
   impliedStabilizedValue: number;
   // Readiness & Quality Metrics
   redlineOpenCostImpact: number;
@@ -452,6 +457,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const effectiveMaterialShare = weightedMaterialShare > 0 ? weightedMaterialShare : 0.48;
 
   // Markups & Hard Cost
+  const markupBasisMode = state.markupBasisMode ?? 'STANDARD_COMMERCIAL';
   const gcConditions = roundCents(directTradeSubtotal * (Math.max(0, state.gcConditionsPct) / 100));
   const gcFee = roundCents((directTradeSubtotal + gcConditions) * (Math.max(0, state.gcFeePct) / 100));
   const insuranceAndBonding = roundCents(
@@ -462,17 +468,24 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       ? 0
       : directTradeSubtotal * effectiveMaterialShare * (localContext.effectiveTaxPct / 100)
   );
+
+  const burdenedConstructionSubtotal = roundCents(
+    directTradeSubtotal + gcConditions + gcFee + insuranceAndBonding + stateSalesTaxAllowance
+  );
+  const contingencyBase =
+    markupBasisMode === 'STANDARD_COMMERCIAL' ? burdenedConstructionSubtotal : directTradeSubtotal;
+
   const designContingency = roundCents(
-    directTradeSubtotal * (Math.max(0, state.designContingencyPct) / 100)
+    contingencyBase * (Math.max(0, state.designContingencyPct) / 100)
   );
   const constContingency = roundCents(
-    directTradeSubtotal * (Math.max(0, state.constContingencyPct) / 100)
+    contingencyBase * (Math.max(0, state.constContingencyPct) / 100)
   );
   const ownerContingency = roundCents(
-    directTradeSubtotal * (Math.max(0, state.ownerContingencyPct) / 100)
+    contingencyBase * (Math.max(0, state.ownerContingencyPct) / 100)
   );
   const escalationAllowance = roundCents(
-    directTradeSubtotal * (Math.max(0, state.escalationPct) / 100)
+    contingencyBase * (Math.max(0, state.escalationPct) / 100)
   );
 
   const approvedCOs = state.changeOrders.filter((c) => c.status === 'Approved');
@@ -481,17 +494,21 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   );
   const approvedChangeOrderDays = approvedCOs.reduce((s, c) => s + Number(c.daysAdded || 0), 0);
 
+  const ownerReserve = markupBasisMode === 'STANDARD_COMMERCIAL' ? ownerContingency : 0;
+
   const totalHardCost = roundCents(
-    directTradeSubtotal +
-      gcConditions +
-      gcFee +
-      insuranceAndBonding +
-      stateSalesTaxAllowance +
-      designContingency +
-      constContingency +
-      ownerContingency +
-      escalationAllowance +
-      approvedChangeOrdersTotal
+    markupBasisMode === 'STANDARD_COMMERCIAL'
+      ? burdenedConstructionSubtotal +
+          designContingency +
+          constContingency +
+          escalationAllowance +
+          approvedChangeOrdersTotal
+      : burdenedConstructionSubtotal +
+          designContingency +
+          constContingency +
+          ownerContingency +
+          escalationAllowance +
+          approvedChangeOrdersTotal
   );
 
   // Soft Costs
@@ -506,20 +523,22 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const totalSoftCost = roundCents(aeFees + permitsAndInspections + developerFee);
 
   // Capital Stack & S-Curve Construction Draw Schedule
-  const preFinanceCost =
+  const preFinanceCost = roundCents(
     Math.max(0, Number(state.landCost)) +
-    totalHardCost +
-    totalSoftCost +
-    Math.max(0, Number(state.ffeCost)) +
-    Math.max(0, Number(state.operatingReserve));
+      totalHardCost +
+      ownerReserve +
+      totalSoftCost +
+      Math.max(0, Number(state.ffeCost)) +
+      Math.max(0, Number(state.operatingReserve))
+  );
 
   const seniorShare = Math.min(95, Math.max(0, Number(state.seniorDebtPct))) / 100;
   const mezzShare =
     Math.min(100 - seniorShare * 100, Math.max(0, Number(state.mezzOrGrantPct))) / 100;
   const equityShare = Math.max(0, 1 - seniorShare - mezzShare);
 
-  const seniorDebtAmount = preFinanceCost * seniorShare;
-  const mezzOrGrantAmount = preFinanceCost * mezzShare;
+  const seniorDebtAmount = roundCents(preFinanceCost * seniorShare);
+  const mezzOrGrantAmount = roundCents(preFinanceCost * mezzShare);
 
   const effectiveSeniorRatePct =
     state.fundingMode === 'PUBLIC_BOND'
@@ -547,36 +566,42 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   let cumSeniorDebt = 0;
   let cumMezzDebt = 0;
   let constructionInterestReserve = 0;
-  let equityRemaining = preFinanceCost * equityShare;
-  let mezzRemaining = mezzOrGrantAmount;
+  let equityRemaining = roundCents(preFinanceCost * equityShare);
+  let mezzRemaining = roundCents(mezzOrGrantAmount);
+  let totalDrawnSoFar = 0;
+  const targetPreFinance = roundCents(preFinanceCost);
 
   for (let m = 1; m <= constMonths; m++) {
     const frac = rawWeights[m - 1] / sumW;
     cumPct = Math.min(100, cumPct + frac * 100);
-    const monthlyDraw = preFinanceCost * frac;
+    let monthlyDraw = roundCents(preFinanceCost * frac);
+    if (m === constMonths) {
+      monthlyDraw = roundCents(targetPreFinance - totalDrawnSoFar);
+    }
+    totalDrawnSoFar = roundCents(totalDrawnSoFar + monthlyDraw);
 
-    // Equity funds first, then Grant/Mezz, then Senior Debt (standard institutional waterfall)
-    const equityFunded = Math.min(equityRemaining, monthlyDraw);
-    equityRemaining = Math.max(0, equityRemaining - equityFunded);
+    // Equity funds first, then Grant/Mezz, then Senior Debt
+    const equityFunded = roundCents(Math.min(equityRemaining, monthlyDraw));
+    equityRemaining = roundCents(Math.max(0, equityRemaining - equityFunded));
 
-    const remAfterEq = monthlyDraw - equityFunded;
-    const grantOrMezzFunded = Math.min(mezzRemaining, remAfterEq);
-    mezzRemaining = Math.max(0, mezzRemaining - grantOrMezzFunded);
+    const remAfterEq = roundCents(monthlyDraw - equityFunded);
+    const grantOrMezzFunded = roundCents(Math.min(mezzRemaining, remAfterEq));
+    mezzRemaining = roundCents(Math.max(0, mezzRemaining - grantOrMezzFunded));
 
-    const seniorDebtFunded = Math.max(0, remAfterEq - grantOrMezzFunded);
-    cumSeniorDebt += seniorDebtFunded;
+    const seniorDebtFunded = roundCents(Math.max(0, remAfterEq - grantOrMezzFunded));
+    cumSeniorDebt = roundCents(cumSeniorDebt + seniorDebtFunded);
 
     if (state.fundingMode === 'PRIVATE_LOAN') {
-      cumMezzDebt += grantOrMezzFunded;
+      cumMezzDebt = roundCents(cumMezzDebt + grantOrMezzFunded);
     }
 
-    const monthlySeniorInterest = cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12);
+    const monthlySeniorInterest = roundCents(cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12));
     const monthlyMezzInterest =
       state.fundingMode === 'PRIVATE_LOAN'
-        ? cumMezzDebt * (Math.max(0, state.mezzRatePct) / 100 / 12)
+        ? roundCents(cumMezzDebt * (Math.max(0, state.mezzRatePct) / 100 / 12))
         : 0;
-    const monthlyInterest = monthlySeniorInterest + monthlyMezzInterest;
-    constructionInterestReserve += monthlyInterest;
+    const monthlyInterest = roundCents(monthlySeniorInterest + monthlyMezzInterest);
+    constructionInterestReserve = roundCents(constructionInterestReserve + monthlyInterest);
 
     drawSchedule.push({
       month: m,
@@ -589,6 +614,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       monthlyInterest,
     });
   }
+  constructionInterestReserve = roundCents(constructionInterestReserve);
 
   const originationFees = seniorDebtAmount * (Math.max(0, state.originationFeePct) / 100);
   const totalDevelopmentCost =
@@ -817,7 +843,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     const debtService = monthlyPermanentDebtService;
     const netCashFlow = netOperatingIncome - debtService;
     cumulativeCashFlow += netCashFlow;
-    const dscr = debtService > 0 ? netOperatingIncome / debtService : 0;
+    const hasDebtServiceMonthly = debtService > 0;
+    const dscr = hasDebtServiceMonthly ? netOperatingIncome / debtService : 0;
 
     months24.push({
       month: m,
@@ -870,8 +897,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   const stabilizedYieldOnCostPct =
     totalDevelopmentCost > 0 ? (year2Summary.noi / totalDevelopmentCost) * 100 : 0;
-  const year2DSCR =
-    annualPermanentDebtService > 0 ? year2Summary.noi / annualPermanentDebtService : 0;
+  const hasDebtService = annualPermanentDebtService > 0;
+  const year2DSCR = hasDebtService ? year2Summary.noi / annualPermanentDebtService : 0;
   const impliedStabilizedValue =
     state.exitCapRatePct > 0 ? year2Summary.noi / (state.exitCapRatePct / 100) : 0;
 
@@ -973,6 +1000,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     csiResults,
     csiTotalsMap,
     directTradeSubtotal,
+    markupBasisMode,
+    burdenedConstructionSubtotal,
     gcConditions,
     gcFee,
     insuranceAndBonding,
@@ -980,6 +1009,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     designContingency,
     constContingency,
     ownerContingency,
+    ownerReserve,
     escalationAllowance,
     approvedChangeOrdersTotal,
     approvedChangeOrderDays,
@@ -1041,6 +1071,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     breakevenMonth,
     stabilizedYieldOnCostPct,
     year2DSCR,
+    hasDebtService,
     impliedStabilizedValue,
     redlineOpenCostImpact,
     redlineScheduleImpactDays,

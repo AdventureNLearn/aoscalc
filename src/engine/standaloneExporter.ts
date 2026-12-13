@@ -190,15 +190,22 @@ function calc(){
       maintRate: Number(u.customMaintSF)>0?Number(u.customMaintSF):a.maintenanceSFAnnual
     };
   });
+  const basisMode = S.markupBasisMode || 'STANDARD_COMMERCIAL';
   const direct = Object.values(csi).reduce((x,y)=>x+y,0);
   const gcCond = direct*(S.gcConditionsPct/100);
   const gcFee = (direct+gcCond)*(S.gcFeePct/100);
   const ins = (direct+gcCond+gcFee)*(S.insuranceBondPct/100);
-  const tax = direct*0.48*(effTax/100);
-  const cont = direct*((S.designContingencyPct+S.constContingencyPct+S.ownerContingencyPct+S.escalationPct)/100);
-  const hard = direct+gcCond+gcFee+ins+tax+cont;
+  const tax = S.fundingMode==='PUBLIC_BOND'?0:direct*0.48*(effTax/100);
+  const burdenedSub = direct+gcCond+gcFee+ins+tax;
+  const contBase = basisMode==='STANDARD_COMMERCIAL'?burdenedSub:direct;
+  const designC = contBase*(S.designContingencyPct/100);
+  const constC = contBase*(S.constContingencyPct/100);
+  const ownerC = contBase*(S.ownerContingencyPct/100);
+  const escC = contBase*(S.escalationPct/100);
+  const ownerRes = basisMode==='STANDARD_COMMERCIAL'?ownerC:0;
+  const hard = basisMode==='STANDARD_COMMERCIAL'? burdenedSub+designC+constC+escC : burdenedSub+designC+constC+ownerC+escC;
   const soft = hard*((S.aeFeePct+S.permitsInspectionPct+S.developerFeePct)/100);
-  const preFin = Number(S.landCost)+hard+soft+Number(S.ffeCost)+Number(S.operatingReserve);
+  const preFin = Number(S.landCost)+hard+ownerRes+soft+Number(S.ffeCost)+Number(S.operatingReserve);
   const srLoan = preFin*(S.seniorDebtPct/100);
   const srRate = S.fundingMode==='PUBLIC_BOND'?Math.max(2.8,S.seniorRatePct-2.1):S.seniorRatePct;
   const intRes = srLoan*0.56*(srRate/100)*(S.constMonths/12);
@@ -221,7 +228,9 @@ function calc(){
       mt+=((s.g*s.maintRate)/12)*wM*oE*effLabor;
     });
     const noi=egi-op-mt-(capexYr/12); const ncf=noi-mDebt; cum+=ncf;
-    m24.push({m, occ:gsf>0?wOcc/gsf:0, egi, op, mt, cx:capexYr/12, noi, debt:mDebt, ncf, cum});
+    const hasDebt = mDebt > 0;
+    const dscr = hasDebt ? noi/mDebt : 0;
+    m24.push({m, occ:gsf>0?wOcc/gsf:0, egi, op, mt, cx:capexYr/12, noi, debt:mDebt, ncf, cum, hasDebt, dscr});
   }
   const y1NOI=m24.slice(0,12).reduce((s,r)=>s+r.noi,0);
   const y2NOI=m24.slice(12,24).reduce((s,r)=>s+r.noi,0);
@@ -238,7 +247,7 @@ function calc(){
     return sum + tBudget;
   }, 0);
   const awardedBidsVariance = awardedBidsTotal - awardedTradesBudgetTotal;
-  return {jur,effCci,effLabor,effTax,locLbl,loc,csi,slots,gsf,nsf,bldg,civil,occ,coolTons,peakKva,direct,hard,soft,srLoan,intRes,tdc,mDebt,capexYr,m24,y1NOI,y2NOI,stormCFS,belowGradeExcavationCY,awardedBidsTotal,awardedBidsVariance};
+  return {jur,effCci,effLabor,effTax,locLbl,loc,csi,slots,gsf,nsf,bldg,civil,occ,coolTons,peakKva,direct,hard,soft,srLoan,intRes,tdc,mDebt,capexYr,m24,y1NOI,y2NOI,stormCFS,belowGradeExcavationCY,awardedBidsTotal,awardedBidsVariance,basisMode,ownerRes};
 }
 function render(){
   const M = calc();
@@ -272,8 +281,9 @@ function render(){
     </tbody></table></div></div>
     
     <div style="margin-top:16px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;font-size:12px;color:var(--muted)">
-      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Division 01 General Conditions is carried once under GC Conditions. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
+      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Markup Basis: \${M.basisMode==='STANDARD_COMMERCIAL'?'Standard Commercial (Burdened Basis + Separate Owner Reserve)':'Simple Direct-Trade Basis'} · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Construction interest is calculated as simple monthly accrual on end-of-month cumulative debt balances. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
       \${M.belowGradeExcavationCY>0?\`<br><b>Below-Grade Excavation:</b> \${fmtN(M.belowGradeExcavationCY)} CY.\`:''}
+      \${M.ownerRes>0?\`<br><b>Owner Contingency Reserve:</b> \${fmtF(M.ownerRes)} (Carried separately outside Hard Cost). \`:''}
     </div></div>\`
   } else if(activeTab==='intake'){
     const opts = sel => (DATA.sectors||[]).map(sec=>\`<optgroup label="\${esc(sec.name)}">\${Object.values(DATA.archetypes).filter(a=>a.sector===sec.id).map(a=>\`<option value="\${a.key}" \${a.key===sel?'selected':''}>[\${a.shortCode}] \${esc(a.label)}</option>\`).join('')}</optgroup>\`).join('');
@@ -306,8 +316,8 @@ function render(){
     </tbody></table></div></div>\`;
   } else if(activeTab==='projection'){
     v.innerHTML = \`<div class="panel"><div class="panel-h"><span>2-Year (24-Month) Operations, Maintenance &amp; Financial Projection</span><span>2-Yr NOI: \${fmtF(M.y1NOI+M.y2NOI)}</span></div>
-    <div class="twrap"><table><thead><tr><th>Mo</th><th class="num">Occ %</th><th class="num">Effective Rev</th><th class="num">OpEx</th><th class="num">Maintenance</th><th class="num">CapEx Res</th><th class="num">NOI</th><th class="num">Debt Svc</th><th class="num">Net Cash Flow</th></tr></thead><tbody>
-    \${M.m24.map(r=>\`<tr><td>M\${r.m}</td><td class="num">\${r.occ.toFixed(1)}%</td><td class="num">\${fmtF(r.egi)}</td><td class="num">\${fmtF(r.op)}</td><td class="num">\${fmtF(r.mt)}</td><td class="num">\${fmtF(r.cx)}</td><td class="num"><b>\${fmtF(r.noi)}</b></td><td class="num">\${fmtF(r.debt)}</td><td class="num">\${fmtF(r.ncf)}</td></tr>\`).join('')}
+    <div class="twrap"><table><thead><tr><th>Mo</th><th class="num">Occ %</th><th class="num">Effective Rev</th><th class="num">OpEx</th><th class="num">Maintenance</th><th class="num">CapEx Res</th><th class="num">NOI</th><th class="num">Debt Svc</th><th class="num">Net Cash Flow</th><th class="num">DSCR</th></tr></thead><tbody>
+    \${M.m24.map(r=>\`<tr><td>M\${r.m}</td><td class="num">\${r.occ.toFixed(1)}%</td><td class="num">\${fmtF(r.egi)}</td><td class="num">\${fmtF(r.op)}</td><td class="num">\${fmtF(r.mt)}</td><td class="num">\${fmtF(r.cx)}</td><td class="num"><b>\${fmtF(r.noi)}</b></td><td class="num">\${fmtF(r.debt)}</td><td class="num">\${fmtF(r.ncf)}</td><td class="num">\${r.hasDebt?r.dscr.toFixed(2)+'x':'N/A (No Debt)'}</td></tr>\`).join('')}
     </tbody></table></div></div>\`;
   } else if(activeTab==='compliance'){
     const stateStds = DATA.compliance.filter(c=>!c.stateScope || c.stateScope.includes(S.stateCode));
