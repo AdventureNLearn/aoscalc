@@ -1026,3 +1026,31 @@ test('accessible parking follows ADA 2010 Table 208.2 for each facility', () => 
   assert.equal(model.adaVanSpaces, van);
   assert.ok(model.adaParkingTotal < 123);
 });
+
+test('breakeven is the first month cumulative cash flow turns non-negative', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = {
+    ...state.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 50000,
+    m1OccPct: 15,
+    monthlyAbsorptionPct: 7,
+    stabilizedOccPct: 95,
+    customRevRateSF: 55,
+    customOpExSF: 8,
+  };
+  state.seniorDebtPct = 25;
+  state.mezzOrGrantPct = 0;
+  state.landCost = 500000;
+  state.constMonths = 12;
+  const model = calculateProjectModel(state);
+  const firstMonth = model.months24.find((row) => row.netCashFlow != null && row.netCashFlow >= 0);
+  const firstCumulative = model.months24.find(
+    (row) => row.cumulativeCashFlow != null && row.cumulativeCashFlow >= 0
+  );
+  assert.ok(firstMonth && firstCumulative);
+  assert.notEqual(firstMonth.month, firstCumulative.month);
+  assert.equal(model.breakevenMonth, firstCumulative.month);
+  assert.notEqual(model.breakevenMonth, firstMonth.month);
+});

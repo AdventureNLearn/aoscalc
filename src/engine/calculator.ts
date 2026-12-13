@@ -1070,7 +1070,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const year2Summary = sumYear(months24.slice(12, 24));
   const twoYearCumulativeNOI = sumMoney([year1Summary.noi, year2Summary.noi]);
 
-  const firstPos = months24.find((r) => r.netCashFlow >= 0);
+  // Issues/Problems Found: Breakeven was the first month with a positive cash flow, even when the project was still behind on a cumulative basis.
+  // Fix/Solution Applied: Breakeven is the first month whose cumulative cash flow is no longer negative. (Batboy_Supreme)
+  const firstPos = months24.find((r) => r.cumulativeCashFlow >= 0);
   const breakevenMonth = firstPos ? firstPos.month : null;
 
   const stabilizedYieldOnCostPct =
