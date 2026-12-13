@@ -1,0 +1,47 @@
+# AOS Calc (`AdventureNLearn/aoscals`)
+
+> Deterministic US construction estimating, conceptual engineering, compliance, and development pro-forma engine covering 8 US sectors, 39 facility archetypes, 23 CSI MasterFormat divisions, and 56 US jurisdictions + local AHJ profiles.
+
+## Links
+- Repository: https://github.com/AdventureNLearn/aoscals
+- Live App (AI Studio): https://aoscalc.ai.studio
+- Live App (Grok Build): https://aoscalc.grok.me
+
+## Primary Entry Points for Agents & Automated Workflows
+- [Core Calculation Engine](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/engine/calculator.ts): Exports `calculateProjectModel(state: ProjectState): ComputedProjectModel` (pure, deterministic TypeScript; zero UI or network calls).
+- [Project State & Domain Types](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/types/project.ts): Canonical `ProjectState`, `UseTypeSlot`, `FacilityArchetypeKey`, `CSIDivisionKey`, and `USJurisdiction` types.
+- [Engine Regression Tests](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/engine/calculator.test.ts): Reference inputs and expected assertions for all calculation behaviors.
+- [Local AHJ Resolver](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/engine/localAhj.ts): Resolves state + local AHJ cost, labor, tax, and metro-overlay adjustments.
+- [Compliance Cross-Reference](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/engine/complianceCrossRef.ts): Maps state, local AHJ, and active facility archetypes to applicable US codes and closeout gates.
+- [Standalone HTML Exporter](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/engine/standaloneExporter.ts): Generates self-contained HTML reports with active assumptions and disclaimers.
+
+## Data Libraries
+- [Facility Archetypes & Trades](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/data/archetypes.ts): 8 sectors, 39 archetypes, 23 CSI divisions, `TRADES_MASTER_LIST`, `CAPEX_ASSET_CLASSES`.
+- [US Jurisdictions](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/data/jurisdictions.ts): 56 US jurisdictions (CCI, labor, sales tax, climate, seismic, wind, frost depth, adopted codes).
+- [Local AHJ Profiles](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/data/localAhjProfiles.ts): City/county AHJ overrides.
+- [US Compliance Library](https://raw.githubusercontent.com/AdventureNLearn/aoscals/main/src/data/complianceLibrary.ts): 15 regulatory domains across federal, state, and metro overlays.
+
+## Calculation Rules (Do Not Re-Implement Differently)
+1. **Never use an LLM for arithmetic:** Construct a typed `ProjectState` and execute `calculateProjectModel(state)` directly.
+2. **Location Factor:** `blendedLocationFactor = effectiveCci * 0.58 + effectiveLabor * 0.42`.
+3. **Division 01 Rule:** `d01` is fixed to `0` inside `directTradeSubtotal` (`d02`–`d40` normalize to 100% of direct trade cost); General Conditions is calculated once via `gcConditionsPct`.
+4. **Markup Waterfall (Cent-Reconciled via `roundCents`):**
+   - `directTradeSubtotal` (`d02`–`d40`)
+   - `+ gcConditions` (`directTradeSubtotal * gcConditionsPct`)
+   - `+ gcFee` (`(directTradeSubtotal + gcConditions) * gcFeePct`)
+   - `+ insuranceAndBonding` (`(directTradeSubtotal + gcConditions + gcFee) * insuranceBondPct`)
+   - `+ stateSalesTaxAllowance` (`0` if `fundingMode === 'PUBLIC_BOND'`; otherwise weighted trade material share * `effectiveTaxPct`)
+   - `+ designContingency + constContingency + ownerContingency + escalationAllowance` (each additive on `directTradeSubtotal`)
+   - `+ approvedChangeOrdersTotal`
+   - `= totalHardCost`
+   - `+ aeFees + permitsAndInspections + developerFee = totalSoftCost`
+   - `+ landCost + ffeCost + operatingReserve = preFinanceCost`
+   - `+ constructionInterestReserve + originationFees = totalDevelopmentCost`
+5. **Financing Modes:** `PRIVATE_LOAN` accrues senior + mezzanine (`mezzRatePct`) interest; `PUBLIC_BOND` applies public-bond rate adjustments, treats `mezzOrGrantAmount` as a 0% grant, and sets `stateSalesTaxAllowance = 0`.
+6. **Civil-Only Guard:** When `totalBuildingGSF === 0`, building-only metrics (`buildingHeightFt`, `fireFlowGPM`, `sprinklerHeadsCount`, `elevatorsCount`, `belowGradeExcavationCY`) return `0`.
+7. **Compliance Default:** Unreviewed items in `complianceAuditStatus` default to `'In Review'` (not `'Compliant'`).
+8. **Buyout Variance:** Awarded `bids` compute `awardedBidsTotal`, `awardedTradesBudgetTotal`, and `awardedBidsVariance` without mutating conceptual CSI budgets.
+
+## Usage Constraints & Disclaimer
+- Built-in rates and engineering sizing are **Editable Baseline Benchmarks / Conceptual ROM** only—not live vendor quotes, binding bids, permit submittals, or PE-stamped engineering calculations.
+- When integrating into automated workflows, always surface active assumptions (jurisdiction, location factor, funding mode, tax basis, and ROM disclaimer) alongside outputs.
