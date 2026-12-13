@@ -15,7 +15,7 @@ import {
   US_COMPLIANCE_LIBRARY,
 } from '../data/complianceLibrary';
 import { JURISDICTION_LIST, US_JURISDICTIONS } from '../data/jurisdictions';
-import { calculateProjectModel, formatArea } from './calculator';
+import { calculateProjectModel, formatArea, formatCurrencyCompact } from './calculator';
 import {
   compareJurisdictions,
   filterComplianceStandards,
@@ -580,3 +580,54 @@ test('smart County and City AHJ resolution adapts costs, taxes, wind/plumbing, a
   assert.equal(ccModel.activeSlots.length, 2);
   assert.ok(tiModel.totalHardCost > 0 && ccModel.totalHardCost > 0);
 });
+
+test('regression suite for 5 targeted engine fixes', () => {
+  // Fix 1: Compliance Default Status ('In Review' instead of 'Compliant' for unreviewed standards)
+  const blankState = createBlankProjectState('TX');
+  const blankModel = calculateProjectModel(blankState);
+  // On a blank project with no audit statuses set, complianceScorePct should reflect 'In Review' (0% compliant) rather than 100%
+  assert.equal(blankModel.complianceScorePct, 0);
+
+  // Fix 2: Wire mezzRatePct into Financing (PRIVATE_LOAN vs PUBLIC_BOND)
+  const loanState = createInitialProjectState();
+  loanState.fundingMode = 'PRIVATE_LOAN' as const;
+  loanState.mezzOrGrantPct = 15;
+  loanState.mezzRatePct = 8.5;
+  const loanModel = calculateProjectModel(loanState);
+  assert.ok(loanModel.constructionInterestReserve > 0);
+  assert.ok(loanModel.annualPermanentDebtService > 0);
+
+  const bondState = { ...loanState, fundingMode: 'PUBLIC_BOND' as const };
+  const bondModel = calculateProjectModel(bondState);
+  // Public bond funding mode treats mezz/grant as 0% grant (no mezz interest)
+  assert.ok(bondModel.constructionInterestReserve < loanModel.constructionInterestReserve);
+
+  // Fix 3: Dynamic Material Tax Basis & Public-Bond Exemption
+  const taxExemptModel = calculateProjectModel(bondState);
+  assert.equal(taxExemptModel.stateSalesTaxAllowance, 0);
+
+  const taxableModel = calculateProjectModel(loanState);
+  assert.ok(taxableModel.stateSalesTaxAllowance > 0);
+
+  // Fix 4: Civil-Only Engineering Guardrails (totalBuildingGSF === 0)
+  const civilOnlyState = createBlankProjectState('TX');
+  civilOnlyState.useTypes[0] = {
+    ...civilOnlyState.useTypes[0],
+    active: true,
+    type: 'Stormwater_Civil',
+    gsf: 50000,
+  };
+  const civilModel = calculateProjectModel(civilOnlyState);
+  assert.equal(civilModel.totalBuildingGSF, 0);
+  assert.equal(civilModel.buildingHeightFt, 0);
+  assert.equal(civilModel.fireFlowGPM, 0);
+  assert.equal(civilModel.sprinklerHeadsCount, 0);
+  assert.equal(civilModel.elevatorsCount, 0);
+
+  // Fix 5: Cleanup formatCurrencyCompact (no duplicate branch error)
+  assert.equal(formatCurrencyCompact(1500), '$1,500');
+  assert.equal(formatCurrencyCompact(15000), '$15,000');
+  assert.equal(formatCurrencyCompact(2500000), '$2.50M');
+  assert.equal(formatCurrencyCompact(NaN), '$0');
+});
+

@@ -409,13 +409,26 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     };
   });
 
+  // Compute trade breakdowns early for dynamic material tax basis
+  const tempTradeBudgets = TRADES_MASTER_LIST.map((t) => {
+    const totalBudget = t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0);
+    const materialAmount = totalBudget * (t.materialSharePct / 100);
+    return { totalBudget, materialAmount };
+  });
+  const totalTradesBudgetSum = tempTradeBudgets.reduce((s, t) => s + t.totalBudget, 0);
+  const totalMaterialAmountSum = tempTradeBudgets.reduce((s, t) => s + t.materialAmount, 0);
+  const weightedMaterialShare = totalTradesBudgetSum > 0 ? totalMaterialAmountSum / totalTradesBudgetSum : 0.48;
+  const effectiveMaterialShare = weightedMaterialShare > 0 ? weightedMaterialShare : 0.48;
+
   // Markups & Hard Cost
   const gcConditions = directTradeSubtotal * (Math.max(0, state.gcConditionsPct) / 100);
   const gcFee = (directTradeSubtotal + gcConditions) * (Math.max(0, state.gcFeePct) / 100);
   const insuranceAndBonding =
     (directTradeSubtotal + gcConditions + gcFee) * (Math.max(0, state.insuranceBondPct) / 100);
   const stateSalesTaxAllowance =
-    directTradeSubtotal * 0.48 * (localContext.effectiveTaxPct / 100);
+    state.fundingMode === 'PUBLIC_BOND'
+      ? 0
+      : directTradeSubtotal * effectiveMaterialShare * (localContext.effectiveTaxPct / 100);
   const designContingency =
     directTradeSubtotal * (Math.max(0, state.designContingencyPct) / 100);
   const constContingency =
@@ -490,6 +503,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const drawSchedule: DrawScheduleRow[] = [];
   let cumPct = 0;
   let cumSeniorDebt = 0;
+  let cumMezzDebt = 0;
   let constructionInterestReserve = 0;
   let equityRemaining = preFinanceCost * equityShare;
   let mezzRemaining = mezzOrGrantAmount;
@@ -510,7 +524,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     const seniorDebtFunded = Math.max(0, remAfterEq - grantOrMezzFunded);
     cumSeniorDebt += seniorDebtFunded;
 
-    const monthlyInterest = cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12);
+    if (state.fundingMode === 'PRIVATE_LOAN') {
+      cumMezzDebt += grantOrMezzFunded;
+    }
+
+    const monthlySeniorInterest = cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12);
+    const monthlyMezzInterest =
+      state.fundingMode === 'PRIVATE_LOAN'
+        ? cumMezzDebt * (Math.max(0, state.mezzRatePct) / 100 / 12)
+        : 0;
+    const monthlyInterest = monthlySeniorInterest + monthlyMezzInterest;
     constructionInterestReserve += monthlyInterest;
 
     drawSchedule.push({
@@ -536,17 +559,23 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   // Permanent Takeout Debt Service
   const rPermMonth = effectivePermRatePct / 100 / 12;
   const nPermMonths = Math.max(1, Number(state.permAmortYrs) || 30) * 12;
-  const monthlyPermanentDebtService =
+  const monthlySeniorDebtService =
     seniorDebtAmount > 0
       ? rPermMonth > 0
         ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
           (Math.pow(1 + rPermMonth, nPermMonths) - 1)
         : seniorDebtAmount / nPermMonths
       : 0;
+  const monthlyMezzDebtService =
+    state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
+      ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
+      : 0;
+  const monthlyPermanentDebtService = monthlySeniorDebtService + monthlyMezzDebtService;
   const annualPermanentDebtService = monthlyPermanentDebtService * 12;
 
   // Engineering, Egress, Civil Stormwater & Irrigation
-  const buildingHeightFt = Math.max(1, state.storiesAbove) * Math.max(8, state.floorHeightFt);
+  const buildingHeightFt =
+    totalBuildingGSF > 0 ? Math.max(1, state.storiesAbove) * Math.max(8, state.floorHeightFt) : 0;
   const footprintSF = totalBuildingGSF / Math.max(1, state.storiesAbove);
   const requiredStairWidthIn = Math.ceil(
     totalOccupants * (state.sprinklered ? 0.2 : 0.3)
@@ -599,10 +628,18 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const emergencyGeneratorKW = peakElectricalKVA * 0.28 * 0.8;
   const solarPVPotentialKW = (footprintSF * 0.52 * 16) / 1000;
   const domesticWaterPeakGPM = Math.round(totalOccupants * 0.22 + irrigationZonesCount * 12);
-  const fireFlowGPM = totalBuildingGSF > 250000 ? 2500 : totalBuildingGSF > 50000 ? 1500 : 1000;
-  const sprinklerHeadsCount = state.sprinklered ? Math.ceil(totalBuildingGSF / 130) : 0;
+  const fireFlowGPM =
+    totalBuildingGSF > 0
+      ? totalBuildingGSF > 250000
+        ? 2500
+        : totalBuildingGSF > 50000
+          ? 1500
+          : 1000
+      : 0;
+  const sprinklerHeadsCount =
+    totalBuildingGSF > 0 && state.sprinklered ? Math.ceil(totalBuildingGSF / 130) : 0;
   const elevatorsCount =
-    totalBuildingGSF > 35000 || state.storiesAbove >= 3
+    totalBuildingGSF > 0 && (totalBuildingGSF > 35000 || state.storiesAbove >= 3)
       ? Math.max(1, Math.ceil(totalBuildingGSF / 55000))
       : 0;
 
@@ -826,7 +863,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     return stateOk && metroOk && archetypeOk;
   });
   const compliantCount = applicableStandards.filter((std) => {
-    const st = state.complianceAuditStatus[std.id] || 'Compliant';
+    const st = state.complianceAuditStatus[std.id] || 'In Review';
     return st === 'Compliant' || st === 'N/A';
   }).length;
   const complianceScorePct =
@@ -935,7 +972,6 @@ export function formatCurrencyCompact(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
   if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
-  if (abs >= 1e4) return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
   return `${sign}$${Math.round(abs).toLocaleString('en-US')}`;
 }
 
