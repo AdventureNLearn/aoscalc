@@ -182,13 +182,23 @@ function calc(){
     occ:M.totalOccupants, coolTons:M.coolingTons, peakKva:M.peakElectricalKVA, direct:M.directTradeSubtotal,
     hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, intRes:M.constructionInterestReserve,
     tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
-    m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, stormCFS:M.peakStormwaterCFS,
+    blocked:M.calculationBlocked, blockingErrors:M.blockingErrors || [],
+    m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y2DSCR:M.year2DSCR,
+    annDebt:M.annualPermanentDebtService, stormCFS:M.peakStormwaterCFS,
     belowGradeExcavationCY:M.belowGradeExcavationCY, awardedBidsTotal:M.awardedBidsTotal,
     awardedBidsVariance:M.awardedBidsVariance, basisMode:M.markupBasisMode, ownerRes:M.ownerReserve
   };
 }
 function render(){
   const M = calc();
+  // Issues/Problems Found: A blocked project still rendered dollar amounts in the offline page.
+  // Fix/Solution Applied: When the live calculator blocks the project, the page shows the blocking errors and no currency figures. (Batboy_Supreme)
+  if (M.blocked) {
+    document.getElementById('kpiStrip').innerHTML = '<div class="kpi"><div class="kpi-l">Project status</div><div class="kpi-v">Not priced</div></div>';
+    document.getElementById('view').innerHTML = '<div class="panel" role="alert"><div class="panel-h">This project is not priced</div><ul>' + (M.blockingErrors||[]).map(function(e){return '<li>'+esc(e)+'</li>';}).join('') + '</ul></div>';
+    document.getElementById('navBar').innerHTML = TABS.map(([id,lbl])=>\`<button class="nav-btn \${activeTab===id?'active':''}" onclick="activeTab='\${id}';render()">\${lbl}</button>\`).join('');
+    return;
+  }
   document.getElementById('stateSel').innerHTML = Object.values(DATA.jurisdictions).map(j=>\`<option value="\${j.code}" \${j.code===S.stateCode?'selected':''}>\${j.code} — \${j.name} (\${j.cci.toFixed(2)}x)</option>\`).join('');
   document.getElementById('fundSel').value = S.fundingMode;
   document.getElementById('navBar').innerHTML = TABS.map(([id,lbl])=>\`<button class="nav-btn \${activeTab===id?'active':''}" onclick="activeTab='\${id}';render()">\${lbl}</button>\`).join('');
@@ -296,6 +306,19 @@ function render(){
     <div class="twrap"><table><thead><tr><th>Code</th><th>Trade</th><th>CSI</th><th class="num">Crew $/Hr</th><th class="num">Warranty</th></tr></thead><tbody>
     \${DATA.trades.map(t=>\`<tr><td>\${t.tradeCode}</td><td>\${t.tradeName}</td><td>\${t.csiLabel}</td><td class="num">\${fmtF(t.baseCrewRateHr*M.effLabor)}/hr</td><td class="num">\${t.warrantyYears} yrs</td></tr>\`).join('')}
     </tbody></table></div></div>\`;
+  }
+  // Issues/Problems Found: The offline page did not warn when debt service coverage was below 1.0.
+  // Fix/Solution Applied: Show the same non-blocking warning the app shows. The ratio is unchanged. (Batboy_Supreme)
+  if (M.annDebt != null && M.annDebt > 0) {
+    var year1Cover = M.y1NOI / M.annDebt;
+    var lowYear1 = year1Cover < 1;
+    var lowYear2 = M.y2DSCR != null && M.y2DSCR < 1;
+    if (lowYear1 || lowYear2) {
+      v.innerHTML = '<div role="status" style="margin-bottom:12px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-size:12px">Debt service coverage is below 1.0'
+        + (lowYear1 ? ' (year 1 ' + year1Cover.toFixed(2) + 'x)' : '')
+        + (lowYear2 ? ' (year 2 ' + M.y2DSCR.toFixed(2) + 'x)' : '')
+        + '.</div>' + v.innerHTML;
+    }
   }
 }
 render();

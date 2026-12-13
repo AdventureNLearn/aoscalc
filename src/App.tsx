@@ -31,6 +31,7 @@ import { IntakeTab } from './components/tabs/IntakeTab';
 import { LandingTab } from './components/tabs/LandingTab';
 import { ProjectionTab } from './components/tabs/ProjectionTab';
 import { TradesTab } from './components/tabs/TradesTab';
+import { DscrWarning } from './components/DscrWarning';
 import { HowToModal } from './components/modals/HowToModal';
 import { GuidedWalkthroughModal } from './components/modals/GuidedWalkthroughModal';
 import {
@@ -42,12 +43,6 @@ import {
 } from './data/archetypes';
 import { JURISDICTION_LIST } from './data/jurisdictions';
 import {
-  calculateProjectModel,
-  formatArea,
-  formatCurrencyCompact,
-  formatCurrencyFull,
-} from './engine/calculator';
-import {
   applyLocalAhjPreset,
   applyStateChangeWithLocalReset,
   clearLocalJurisdiction,
@@ -55,6 +50,13 @@ import {
   clampLocalTaxAdd,
   sanitizeLocationText,
 } from './engine/localAhj';
+import {
+  calculateProjectModel,
+  formatArea,
+  formatCurrencyCompact,
+  formatCurrencyFull,
+  gatedAmount,
+} from './engine/calculator';
 import { generateStandaloneHtml } from './engine/standaloneExporter';
 import { ProjectState, RoleId, TabId, UseTypeSlot } from './types/project';
 
@@ -417,8 +419,8 @@ export default function App() {
     ));
 
   const costPerSF =
-    model.totalGSF > 0 ? model.totalDevelopmentCost / model.totalGSF : 0;
-  const hardPerSF = model.totalGSF > 0 ? model.totalHardCost / model.totalGSF : 0;
+    model && model.totalGSF > 0 ? model.totalDevelopmentCost / model.totalGSF : 0;
+  const hardPerSF = model && model.totalGSF > 0 ? model.totalHardCost / model.totalGSF : 0;
 
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -727,10 +729,10 @@ export default function App() {
                   Hard Construction
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums mt-0.5 truncate">
-                  {formatCurrencyCompact(model.totalHardCost)}
+                  {gatedAmount(model.calculationBlocked, model.blockingErrors, model.totalHardCost, formatCurrencyCompact)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {formatCurrencyFull(hardPerSF)} / SF
+                  {model.calculationBlocked ? '—' : `${formatCurrencyFull(hardPerSF)} / SF`}
                 </div>
               </div>
 
@@ -739,10 +741,12 @@ export default function App() {
                   Total Dev Budget
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400 mt-0.5 truncate">
-                  {formatCurrencyCompact(model.totalDevelopmentCost)}
+                  {model.calculationBlocked
+                    ? model.blockingErrors[0]
+                    : formatCurrencyCompact(model.totalDevelopmentCost)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {formatCurrencyFull(costPerSF)} / SF All-In
+                  {model.calculationBlocked ? '—' : `${formatCurrencyFull(costPerSF)} / SF All-In`}
                 </div>
               </div>
 
@@ -751,10 +755,12 @@ export default function App() {
                   Year-2 Stabilized NOI
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
-                  {formatCurrencyCompact(model.year2Summary.noi)}
+                  {gatedAmount(model.calculationBlocked, model.blockingErrors, model.year2Summary.noi, formatCurrencyCompact)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  Yr-1 {formatCurrencyCompact(model.year1Summary.noi)} · {model.stabilizedYieldOnCostPct.toFixed(1)}% YoC
+                  {model.calculationBlocked
+                    ? '—'
+                    : `Yr-1 ${formatCurrencyCompact(model.year1Summary.noi)} · ${model.stabilizedYieldOnCostPct.toFixed(1)}% YoC`}
                 </div>
               </div>
 
@@ -763,13 +769,28 @@ export default function App() {
                   DSCR & Hydrology
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums mt-0.5 truncate">
-                  {model.year2DSCR.toFixed(2)}x DSCR
+                  {model.calculationBlocked || model.year2DSCR == null
+                    ? '—'
+                    : `${model.year2DSCR.toFixed(2)}x DSCR`}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   Stormwater: {model.peakStormwaterCFS.toFixed(1)} CFS
                 </div>
               </div>
             </section>
+
+            <DscrWarning model={model} />
+
+            {model.inputErrors.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 space-y-1"
+              >
+                {model.inputErrors.map((message) => (
+                  <p key={message}>{message}</p>
+                ))}
+              </div>
+            )}
 
             {/* Active Module View */}
             <div>

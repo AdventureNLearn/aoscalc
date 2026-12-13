@@ -597,7 +597,7 @@ test('regression suite for 5 targeted engine fixes', () => {
   loanState.mezzRatePct = 8.5;
   const loanModel = calculateProjectModel(loanState);
   assert.ok(loanModel.constructionInterestReserve > 0);
-  assert.ok(loanModel.annualPermanentDebtService > 0);
+  assert.ok((loanModel.annualPermanentDebtService ?? 0) > 0);
 
   const bondState = { ...loanState, fundingMode: 'PUBLIC_BOND' as const };
   const bondModel = calculateProjectModel(bondState);
@@ -772,82 +772,16 @@ test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
   console.log('Golden Fixture 5 (Heavy Civil):', { direct: civilFixModel.directTradeSubtotal, hard: civilFixModel.totalHardCost, tdc: civilFixModel.totalDevelopmentCost });
 });
 
-
-
-
-test('Louisiana state sales tax is the post-2025 5% rate', () => {
-  assert.equal(US_JURISDICTIONS.LA.tax, 5);
-  const state = createBlankProjectState('LA');
-  assert.equal(state.projectName, '');
-  assert.equal(state.countyName, '');
-  assert.equal(state.cityName, '');
-  assert.equal(state.localTaxAddPct, 0);
-  state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
-  const model = calculateProjectModel(state);
-  assert.equal(model.localContext.effectiveTaxPct, 5);
-  assert.ok(model.stateSalesTaxAllowance > 0);
-});
-
-test('standalone export uses the live calculator and cent-rounded lines tie to totals', () => {
-  const state = createInitialProjectState();
-  const model = calculateProjectModel(state);
-  const html = generateStandaloneHtml(state);
-  assert.ok(html.includes('MeridianEngine.calculateProjectModel'));
-  assert.equal(html.includes('direct*0.48'), false);
-
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
-  const el = () => ({ innerHTML: '', value: '', dataset: {}, set onclick(_v: unknown) {} });
-  const ctx: Record<string, unknown> = {
-    document: {
-      getElementById: () => el(),
-      documentElement: { dataset: { theme: 'dark' } },
-      createElement: () => ({ click() {} }),
-    },
-    window: { print() {} },
-    URL: { createObjectURL() { return ''; } },
-    Blob: class {},
-    console,
-  };
-  vm.createContext(ctx);
-  vm.runInContext(script + '\n;globalThis.__M=calc();', ctx);
-  const exported = (ctx as { __M: Record<string, number> }).__M;
-  assert.equal(exported.tdc, model.totalDevelopmentCost);
-  assert.equal(exported.hard, model.totalHardCost);
-  assert.equal(exported.soft, model.totalSoftCost);
-  assert.equal(exported.direct, model.directTradeSubtotal);
-  assert.equal(exported.intRes, model.constructionInterestReserve);
-  assert.equal(exported.srLoan, model.seniorDebtAmount);
-  assert.equal(exported.y2NOI, model.year2Summary.noi);
-  assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
-  assert.equal(
-    sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
-    model.totalDevelopmentCost
-  );
-  assert.equal(
-    sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
-    model.constructionInterestReserve
-  );
-  const withoutMezz = calculateProjectModel({ ...state, mezzOrGrantPct: 0 });
-  assert.ok(model.constructionInterestReserve > withoutMezz.constructionInterestReserve);
-  assert.ok((model.annualPermanentDebtService ?? 0) > (withoutMezz.annualPermanentDebtService ?? 0));
-  const uses = sumMoney([
-    model.totalHardCost,
-    model.ownerReserve,
-    model.totalSoftCost,
-    state.landCost,
-    state.ffeCost,
-    state.operatingReserve,
-    model.originationFees,
-    model.constructionInterestReserve,
-  ]);
-  assert.equal(uses, model.totalDevelopmentCost);
-  assert.equal(
-    sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
-    model.totalDevelopmentCost
-  );
-});
-
 test('unknown jurisdictions, trade splits, and change-order days stay consistent', () => {
+  const unknown = createBlankProjectState('ZZ');
+  unknown.useTypes[0] = { ...unknown.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  const unknownModel = calculateProjectModel(unknown);
+  assert.equal(unknownModel.calculationBlocked, true);
+  assert.equal(unknownModel.localContext.effectiveCci, 0);
+  assert.equal(unknownModel.localContext.effectiveTaxPct, 0);
+  assert.ok(unknownModel.inputErrors.some((message) => message.includes('ZZ')));
+  assert.notEqual(unknownModel.blendedLocationFactor, 1);
+
   const trades = calculateProjectModel(createInitialProjectState());
   for (const trade of trades.tradeBreakdowns) {
     assert.equal(
@@ -866,81 +800,115 @@ test('unknown jurisdictions, trade splits, and change-order days stay consistent
   });
   const withoutDays = calculateProjectModel(base);
   assert.ok(withDays.drawSchedule.length > withoutDays.drawSchedule.length);
+
   const messyLot = calculateProjectModel({ ...base, lotAreaSF: Number.NaN, imperviousPct: Number.NaN });
   assert.equal(Number.isFinite(messyLot.peakStormwaterCFS), true);
 });
 
-test('escalation compounds to the construction midpoint instead of a flat percent', () => {
-  const base = createBlankProjectState('TX');
-  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
-  base.escalationPct = 3.8;
-  const shortJob = calculateProjectModel({ ...base, constMonths: 6 });
-  const midJob = calculateProjectModel({ ...base, constMonths: 18 });
-  const longJob = calculateProjectModel({ ...base, constMonths: 48 });
-  assert.ok(shortJob.escalationAllowance < midJob.escalationAllowance);
-  assert.ok(midJob.escalationAllowance < longJob.escalationAllowance);
-  const flat = roundCents(midJob.burdenedConstructionSubtotal * 0.038);
-  assert.notEqual(midJob.escalationAllowance, flat);
+test('a zero cap rate does not produce a zero value and an unknown use type is rejected', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 20000 };
+  state.exitCapRatePct = 0;
+  const zeroCap = calculateProjectModel(state);
+  assert.equal(zeroCap.impliedStabilizedValue, null);
+  assert.ok(zeroCap.inputErrors.some((message) => message.includes('cap rate')));
+  assert.ok(zeroCap.year2Summary.noi !== 0 || zeroCap.totalGSF > 0);
+
+  const unknown = createBlankProjectState('TX');
+  unknown.useTypes[0] = { ...unknown.useTypes[0], active: true, type: 'Not_A_Real_Use' as 'Commercial_Office', gsf: 50000 };
+  const unknownModel = calculateProjectModel(unknown);
+  assert.equal(unknownModel.activeSlots.length, 0);
+  assert.equal(unknownModel.totalGSF, 0);
+  assert.ok(unknownModel.inputErrors.some((message) => message.includes('Not_A_Real_Use')));
+  assert.equal(unknownModel.fieldErrors['useType.1']?.includes('Not_A_Real_Use'), true);
+
+  const messy = createBlankProjectState('TX');
+  messy.useTypes[0] = { ...messy.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  messy.gcFeePct = Number.NaN;
+  const messyModel = calculateProjectModel(messy);
+  assert.equal(Number.isFinite(messyModel.totalHardCost), true);
+  assert.equal(Number.isNaN(messyModel.totalDevelopmentCost), false);
+  assert.ok(messyModel.fieldErrors.gcFeePct);
 });
 
-test('capital stack sources equal uses for 1000 seeded inputs', () => {
-  const rand = (seed => () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  })(20261213);
-  const extreme = createBlankProjectState('TX');
-  extreme.useTypes[0] = { ...extreme.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
-  extreme.landCost = 5_000_000;
-  extreme.seniorDebtPct = 95;
-  extreme.mezzOrGrantPct = 5;
-  extreme.seniorRatePct = 25;
-  extreme.mezzRatePct = 30;
-  extreme.constMonths = 72;
-  extreme.originationFeePct = 1;
-  const cases = [extreme];
-  for (let i = 0; i < 999; i++) {
-    const state = createBlankProjectState('TX');
-    state.useTypes[0] = {
-      ...state.useTypes[0],
-      active: true,
-      type: 'Commercial_Office',
-      gsf: Math.round(1000 + rand() * 500000),
-    };
-    state.landCost = Math.round(rand() * 20_000_000);
-    state.seniorDebtPct = Math.round(rand() * 95);
-    state.mezzOrGrantPct = Math.round(rand() * Math.max(0, 100 - state.seniorDebtPct));
-    state.seniorRatePct = rand() * 25;
-    state.mezzRatePct = rand() * 30;
-    state.constMonths = 3 + Math.floor(rand() * 70);
-    state.originationFeePct = rand() * 3;
-    state.fundingMode = rand() < 0.5 ? 'PRIVATE_LOAN' : 'PUBLIC_BOND';
-    cases.push(state);
+test('Louisiana state sales tax is the post-2025 5% rate', () => {
+  assert.equal(US_JURISDICTIONS.LA.tax, 5);
+  const state = createBlankProjectState('LA');
+  assert.equal(state.projectName, '');
+  assert.equal(state.countyName, '');
+  assert.equal(state.cityName, '');
+  assert.equal(state.localTaxAddPct, 0);
+  state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  const model = calculateProjectModel(state);
+  assert.equal(model.localContext.effectiveTaxPct, 5);
+  assert.ok(model.stateSalesTaxAllowance > 0);
+});
+
+test('breakeven is the first month cumulative cash flow turns non-negative', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = {
+    ...state.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 50000,
+    m1OccPct: 15,
+    monthlyAbsorptionPct: 7,
+    stabilizedOccPct: 95,
+    customRevRateSF: 55,
+    customOpExSF: 8,
+  };
+  state.seniorDebtPct = 25;
+  state.mezzOrGrantPct = 0;
+  state.landCost = 500000;
+  state.constMonths = 12;
+  const model = calculateProjectModel(state);
+  const firstMonth = model.months24.find((row) => row.netCashFlow != null && row.netCashFlow >= 0);
+  const firstCumulative = model.months24.find(
+    (row) => row.cumulativeCashFlow != null && row.cumulativeCashFlow >= 0
+  );
+  assert.ok(firstMonth && firstCumulative);
+  assert.notEqual(firstMonth.month, firstCumulative.month);
+  assert.equal(model.breakevenMonth, firstCumulative.month);
+  assert.notEqual(model.breakevenMonth, firstMonth.month);
+});
+
+test('accessible parking follows ADA 2010 Table 208.2 for each facility', () => {
+  assert.deepEqual(adaAccessibleSpaces(0), { accessible: 0, van: 0 });
+  assert.deepEqual(adaAccessibleSpaces(1), { accessible: 1, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(25), { accessible: 1, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(26), { accessible: 2, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(500), { accessible: 9, van: 2 });
+  assert.deepEqual(adaAccessibleSpaces(501), { accessible: 11, van: 2 });
+  assert.deepEqual(adaAccessibleSpaces(1000), { accessible: 20, van: 4 });
+  assert.deepEqual(adaAccessibleSpaces(1001), { accessible: 21, van: 4 });
+  assert.deepEqual(adaAccessibleSpaces(3075), { accessible: 41, van: 7 });
+  const hospital = createBlankProjectState('TX');
+  hospital.useTypes[0] = { ...hospital.useTypes[0], active: true, type: 'Healthcare_Hospital', gsf: 500000 };
+  const hospitalModel = calculateProjectModel(hospital);
+  const hospitalStalls = Math.ceil((500000 / 1000) * 2.8);
+  assert.equal(hospitalModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  assert.notEqual(hospitalModel.adaParkingTotal, Math.ceil(hospitalStalls * 0.1));
+  const rehab = createBlankProjectState('TX');
+  rehab.useTypes[0] = { ...rehab.useTypes[0], active: true, type: 'Behavioral_Rehab_Center', gsf: 500000 };
+  const rehabModel = calculateProjectModel(rehab);
+  assert.equal(rehabModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  const clinic = createBlankProjectState('TX');
+  clinic.useTypes[0] = { ...clinic.useTypes[0], active: true, type: 'Medical_Office_ASC', gsf: 500000 };
+  const clinicModel = calculateProjectModel(clinic);
+  assert.equal(clinicModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  const model = calculateProjectModel(createInitialProjectState());
+  let accessible = 0;
+  let van = 0;
+  for (const slot of model.activeSlots) {
+    if (slot.archetype.isCivilInfrastructure) continue;
+    const stalls = Math.ceil((slot.gsf / 1000) * 2.8);
+    const ada = adaAccessibleSpaces(stalls);
+    accessible += ada.accessible;
+    van += ada.van;
   }
-  for (const state of cases) {
-    const model = calculateProjectModel(state);
-    assert.equal(
-      sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
-      model.totalDevelopmentCost
-    );
-    assert.equal(
-      sumMoney([
-        model.preFinanceCost,
-        model.constructionInterestReserve,
-        model.originationFees,
-      ]),
-      model.totalDevelopmentCost
-    );
-    assert.equal(
-      sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
-      model.totalDevelopmentCost
-    );
-    assert.equal(
-      sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
-      model.constructionInterestReserve
-    );
-  }
+  assert.equal(model.adaParkingTotal, accessible);
+  assert.equal(model.adaVanSpaces, van);
+  assert.ok(model.adaParkingTotal < 123);
 });
 
 test('capital reserve sits below NOI and sale cost is deducted from exit value', () => {
@@ -988,69 +956,275 @@ test('entered contingency percentages are used in every phase', () => {
   assert.equal(turnover.totalHardCost, early.totalHardCost);
 });
 
-test('accessible parking follows ADA 2010 Table 208.2 for each facility', () => {
-  assert.deepEqual(adaAccessibleSpaces(0), { accessible: 0, van: 0 });
-  assert.deepEqual(adaAccessibleSpaces(1), { accessible: 1, van: 1 });
-  assert.deepEqual(adaAccessibleSpaces(25), { accessible: 1, van: 1 });
-  assert.deepEqual(adaAccessibleSpaces(26), { accessible: 2, van: 1 });
-  assert.deepEqual(adaAccessibleSpaces(500), { accessible: 9, van: 2 });
-  assert.deepEqual(adaAccessibleSpaces(501), { accessible: 11, van: 2 });
-  assert.deepEqual(adaAccessibleSpaces(1000), { accessible: 20, van: 4 });
-  assert.deepEqual(adaAccessibleSpaces(1001), { accessible: 21, van: 4 });
-  assert.deepEqual(adaAccessibleSpaces(3075), { accessible: 41, van: 7 });
-  const hospital = createBlankProjectState('TX');
-  hospital.useTypes[0] = { ...hospital.useTypes[0], active: true, type: 'Healthcare_Hospital', gsf: 500000 };
-  const hospitalModel = calculateProjectModel(hospital);
-  const hospitalStalls = Math.ceil((500000 / 1000) * 2.8);
-  assert.equal(hospitalModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
-  assert.notEqual(hospitalModel.adaParkingTotal, Math.ceil(hospitalStalls * 0.1));
-  const rehab = createBlankProjectState('TX');
-  rehab.useTypes[0] = { ...rehab.useTypes[0], active: true, type: 'Behavioral_Rehab_Center', gsf: 500000 };
-  const rehabModel = calculateProjectModel(rehab);
-  assert.equal(rehabModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
-  const clinic = createBlankProjectState('TX');
-  clinic.useTypes[0] = { ...clinic.useTypes[0], active: true, type: 'Medical_Office_ASC', gsf: 500000 };
-  const clinicModel = calculateProjectModel(clinic);
-  assert.equal(clinicModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
-  const model = calculateProjectModel(createInitialProjectState());
-  let accessible = 0;
-  let van = 0;
-  for (const slot of model.activeSlots) {
-    if (slot.archetype.isCivilInfrastructure) continue;
-    const stalls = Math.ceil((slot.gsf / 1000) * 2.8);
-    const ada = adaAccessibleSpaces(stalls);
-    accessible += ada.accessible;
-    van += ada.van;
-  }
-  assert.equal(model.adaParkingTotal, accessible);
-  assert.equal(model.adaVanSpaces, van);
-  assert.ok(model.adaParkingTotal < 123);
+test('escalation compounds to the construction midpoint instead of a flat percent', () => {
+  const base = createBlankProjectState('TX');
+  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  base.escalationPct = 3.8;
+  const shortJob = calculateProjectModel({ ...base, constMonths: 6 });
+  const midJob = calculateProjectModel({ ...base, constMonths: 18 });
+  const longJob = calculateProjectModel({ ...base, constMonths: 48 });
+  assert.ok(shortJob.escalationAllowance < midJob.escalationAllowance);
+  assert.ok(midJob.escalationAllowance < longJob.escalationAllowance);
+  const flat = roundCents(midJob.burdenedConstructionSubtotal * 0.038);
+  assert.notEqual(midJob.escalationAllowance, flat);
 });
 
-test('breakeven is the first month cumulative cash flow turns non-negative', () => {
+test('an unknown use next to a valid slot blocks the published total', () => {
   const state = createBlankProjectState('TX');
-  state.useTypes[0] = {
-    ...state.useTypes[0],
+  state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 20000 };
+  state.useTypes[1] = { ...state.useTypes[1], active: true, type: 'Not_A_Real_Use' as 'Commercial_Office', gsf: 15000 };
+  const model = calculateProjectModel(state);
+  assert.equal(model.calculationBlocked, true);
+  assert.equal(model.activeSlots.length, 1);
+  assert.ok(model.blockingErrors.some((message) => message.includes('Not_A_Real_Use')));
+});
+
+test('blocked export renders the error and no currency', () => {
+  const cases = [
+    (state: ReturnType<typeof createBlankProjectState>) => {
+      state.landCost = Number.NaN;
+    },
+    (state: ReturnType<typeof createBlankProjectState>) => {
+      state.permAmortYrs = 0;
+    },
+  ];
+  for (const mutate of cases) {
+    const state = createBlankProjectState('TX');
+    state.useTypes[0] = { ...state.useTypes[0], active: true, type: 'Commercial_Office', gsf: 20000 };
+    state.landCost = 1_000_000;
+    mutate(state);
+    const html = generateStandaloneHtml(state);
+    assert.ok(html.includes('calculationBlocked') || html.includes('MeridianEngine.calculateProjectModel'));
+    const nodes: Record<string, { innerHTML: string; value: string }> = {};
+    const el = (id: string) => {
+      if (!nodes[id]) nodes[id] = { innerHTML: '', value: '' };
+      return nodes[id];
+    };
+    const ctx: Record<string, unknown> = {
+      document: {
+        getElementById: (id: string) => el(id),
+        documentElement: { dataset: { theme: 'dark' } },
+        createElement: () => ({ click() {} }),
+      },
+      window: { print() {} },
+      URL: { createObjectURL() { return ''; } },
+      Blob: class {},
+      console,
+    };
+    vm.createContext(ctx);
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+    vm.runInContext(script, ctx);
+    const shown = `${nodes.view?.innerHTML || ''} ${nodes.kpiStrip?.innerHTML || ''}`;
+    assert.match(shown, /not priced/i);
+    assert.equal(/\$\s?\d/.test(shown), false);
+    if (state.permAmortYrs === 0) assert.match(shown, /Amortization/);
+    if (Number.isNaN(state.landCost)) assert.match(shown, /Land cost/);
+  }
+});
+
+test('bad scope and cost inputs block a published development cost', () => {
+  const nanLand = createBlankProjectState('TX');
+  nanLand.useTypes[0] = { ...nanLand.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  nanLand.landCost = Number.NaN;
+  const nanModel = calculateProjectModel(nanLand);
+  assert.equal(nanModel.calculationBlocked, true);
+  assert.ok(nanModel.blockingErrors.some((message) => message.includes('Land')));
+
+  const negativeGsf = createBlankProjectState('TX');
+  negativeGsf.useTypes[0] = { ...negativeGsf.useTypes[0], active: true, type: 'Commercial_Office', gsf: -5000 };
+  const negativeModel = calculateProjectModel(negativeGsf);
+  assert.equal(negativeModel.calculationBlocked, true);
+  assert.equal(negativeModel.totalGSF, 0);
+
+  const textGsf = createBlankProjectState('TX');
+  textGsf.useTypes[0] = {
+    ...textGsf.useTypes[0],
     active: true,
     type: 'Commercial_Office',
-    gsf: 50000,
-    m1OccPct: 15,
-    monthlyAbsorptionPct: 7,
-    stabilizedOccPct: 95,
-    customRevRateSF: 55,
-    customOpExSF: 8,
+    gsf: 'twelve' as unknown as number,
   };
-  state.seniorDebtPct = 25;
-  state.mezzOrGrantPct = 0;
-  state.landCost = 500000;
-  state.constMonths = 12;
-  const model = calculateProjectModel(state);
-  const firstMonth = model.months24.find((row) => row.netCashFlow != null && row.netCashFlow >= 0);
-  const firstCumulative = model.months24.find(
-    (row) => row.cumulativeCashFlow != null && row.cumulativeCashFlow >= 0
-  );
-  assert.ok(firstMonth && firstCumulative);
-  assert.notEqual(firstMonth.month, firstCumulative.month);
-  assert.equal(model.breakevenMonth, firstCumulative.month);
-  assert.notEqual(model.breakevenMonth, firstMonth.month);
+  const textModel = calculateProjectModel(textGsf);
+  assert.equal(textModel.calculationBlocked, true);
+  assert.ok(textModel.blockingErrors.some((message) => message.includes('gross area')));
+
+  const empty = createBlankProjectState('TX');
+  const emptyModel = calculateProjectModel(empty);
+  assert.equal(emptyModel.calculationBlocked, true);
+  assert.ok(emptyModel.blockingErrors.some((message) => message.includes('active')));
+
+  const zeroCap = createBlankProjectState('TX');
+  zeroCap.useTypes[0] = { ...zeroCap.useTypes[0], active: true, type: 'Commercial_Office', gsf: 10000 };
+  zeroCap.exitCapRatePct = 0;
+  const capModel = calculateProjectModel(zeroCap);
+  assert.equal(capModel.impliedStabilizedValue, null);
+  assert.equal(capModel.calculationBlocked, false);
+  assert.ok(capModel.totalDevelopmentCost > 0);
 });
+
+test('amortization at or below zero does not report zero debt service', () => {
+  const base = createBlankProjectState('TX');
+  base.useTypes[0] = { ...base.useTypes[0], active: true, type: 'Commercial_Office', gsf: 80000 };
+  base.landCost = 2_000_000;
+  base.seniorDebtPct = 60;
+  for (const years of [0, -10]) {
+    const model = calculateProjectModel({ ...base, permAmortYrs: years });
+    assert.equal(model.monthlyPermanentDebtService, null);
+    assert.equal(model.annualPermanentDebtService, null);
+    assert.equal(model.year2DSCR, null);
+    assert.ok(model.inputErrors.some((message) => message.toLowerCase().includes('amort')));
+    assert.ok(model.seniorDebtAmount > 0);
+  }
+});
+
+test('capital stack sources equal uses for 1000 seeded inputs', () => {
+  const rand = (seed => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  })(20261213);
+  const extreme = createBlankProjectState('TX');
+  extreme.useTypes[0] = { ...extreme.useTypes[0], active: true, type: 'Commercial_Office', gsf: 100000 };
+  extreme.landCost = 5_000_000;
+  extreme.seniorDebtPct = 95;
+  extreme.mezzOrGrantPct = 5;
+  extreme.seniorRatePct = 25;
+  extreme.mezzRatePct = 30;
+  extreme.constMonths = 72;
+  extreme.originationFeePct = 1;
+  const cases = [extreme];
+  for (let i = 0; i < 999; i++) {
+    const state = createBlankProjectState('TX');
+    state.useTypes[0] = {
+      ...state.useTypes[0],
+      active: true,
+      type: 'Commercial_Office',
+      gsf: Math.round(1000 + rand() * 500000),
+    };
+    state.landCost = Math.round(rand() * 20_000_000);
+    state.seniorDebtPct = Math.round(rand() * 95);
+    state.mezzOrGrantPct = Math.round(rand() * Math.max(0, 100 - state.seniorDebtPct));
+    state.seniorRatePct = rand() * 25;
+    state.mezzRatePct = rand() * 30;
+    state.constMonths = 3 + Math.floor(rand() * 70);
+    state.originationFeePct = rand() * 3;
+    state.fundingMode = rand() < 0.5 ? 'PRIVATE_LOAN' : 'PUBLIC_BOND';
+    cases.push(state);
+  }
+  for (const state of cases) {
+    const model = calculateProjectModel(state);
+    assert.equal(model.fieldErrors.seniorRatePct, undefined);
+    assert.equal(
+      sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney([
+        model.preFinanceCost,
+        model.constructionInterestReserve,
+        model.originationFees,
+      ]),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+      model.totalDevelopmentCost
+    );
+    assert.equal(
+      sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+      model.constructionInterestReserve
+    );
+  }
+});
+
+test('default project totals stay fixed', () => {
+  const model = calculateProjectModel(createInitialProjectState());
+  assert.equal(model.totalDevelopmentCost, 933349164.62);
+  assert.equal(model.constructionInterestReserve, 56936609.03);
+  assert.equal(model.seniorDebtAmount, 578676482.06);
+  assert.equal(model.mezzOrGrantAmount, 121335391.4);
+  assert.equal(model.sponsorEquityAmount, 233337291.16);
+  assert.equal(model.year2Summary.noi, 62286003);
+  assert.equal(model.impliedStabilizedValue, 1017338049);
+  assert.equal(model.adaParkingTotal, 55);
+  assert.equal(model.adaVanSpaces, 10);
+  assert.equal(model.breakevenMonth, null);
+  assert.equal(model.year2DSCR, 1.1502334648063823);
+  assert.equal(model.stabilizedYieldOnCostPct, 6.673387126816454);
+});
+
+test('standalone export uses the live calculator and cent-rounded lines tie to totals', () => {
+  const state = createInitialProjectState();
+  const model = calculateProjectModel(state);
+  const html = generateStandaloneHtml(state);
+  assert.ok(html.includes('MeridianEngine.calculateProjectModel'));
+  assert.equal(html.includes('direct*0.48'), false);
+
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+  const el = () => ({ innerHTML: '', value: '', dataset: {}, set onclick(_v: unknown) {} });
+  const ctx: Record<string, unknown> = {
+    document: {
+      getElementById: () => el(),
+      documentElement: { dataset: { theme: 'dark' } },
+      createElement: () => ({ click() {} }),
+    },
+    window: { print() {} },
+    URL: { createObjectURL() { return ''; } },
+    Blob: class {},
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(script + '\n;globalThis.__M=calc();', ctx);
+  const exported = (ctx as { __M: Record<string, number> }).__M;
+  assert.equal(exported.tdc, model.totalDevelopmentCost);
+  assert.equal(exported.hard, model.totalHardCost);
+  assert.equal(exported.soft, model.totalSoftCost);
+  assert.equal(exported.direct, model.directTradeSubtotal);
+  assert.equal(exported.intRes, model.constructionInterestReserve);
+  assert.equal(exported.srLoan, model.seniorDebtAmount);
+  assert.equal(exported.y2NOI, model.year2Summary.noi);
+  assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+    model.totalDevelopmentCost
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+    model.constructionInterestReserve
+  );
+  const withoutMezz = calculateProjectModel({ ...state, mezzOrGrantPct: 0 });
+  assert.ok(model.constructionInterestReserve > withoutMezz.constructionInterestReserve);
+  assert.ok((model.annualPermanentDebtService ?? 0) > (withoutMezz.annualPermanentDebtService ?? 0));
+
+  const uses = sumMoney([
+    model.totalHardCost,
+    model.ownerReserve,
+    model.totalSoftCost,
+    state.landCost,
+    state.ffeCost,
+    state.operatingReserve,
+    model.originationFees,
+    model.constructionInterestReserve,
+  ]);
+  assert.equal(uses, model.totalDevelopmentCost);
+  assert.equal(
+    sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+    model.totalDevelopmentCost
+  );
+  assert.equal(model.totalDevelopmentCost, roundCents(model.totalDevelopmentCost));
+  assert.equal(model.originationFees, roundCents(model.originationFees));
+  assert.equal(model.year1Summary.capEx, model.annualCapExReserveTotal);
+  assert.equal(model.year2Summary.capEx, model.annualCapExReserveTotal);
+  assert.equal(model.year2Summary.debtService, model.annualPermanentDebtService);
+  assert.equal(
+    sumMoney(model.months24.slice(12).map((row) => row.netOperatingIncome)),
+    model.year2Summary.noi
+  );
+  assert.equal(
+    sumMoney(model.months24.map((row) => row.netCashFlow ?? 0)),
+    sumMoney([model.year1Summary.netCashFlow ?? 0, model.year2Summary.netCashFlow ?? 0])
+  );
+});
+
+
+

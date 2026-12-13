@@ -5,8 +5,49 @@ import {
   formatArea,
   formatCurrencyCompact,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { ProjectState } from '../../types/project';
+import { DscrWarning } from '../DscrWarning';
+
+export function buildProjectionCsv(model: ComputedProjectModel): string | null {
+  // Issues/Problems Found: A blocked project could still download a 24-month CSV of unpublished figures.
+  // Fix/Solution Applied: Return no file when the project is blocked. (Batboy_Supreme)
+  if (model.calculationBlocked) return null;
+  const headers = [
+    'Month',
+    'Year',
+    'BlendedOccupancyPct',
+    'GrossPotentialRevenue',
+    'EffectiveGrossIncome',
+    'OperatingExpenses',
+    'MaintenanceCost',
+    'CapExReserve',
+    'NetOperatingIncome',
+    'DebtService',
+    'NetCashFlow',
+    'CumulativeCashFlow',
+    'DSCR',
+  ];
+  const lines = model.months24.map((r) =>
+    [
+      r.month,
+      r.year,
+      r.blendedOccupancyPct.toFixed(2),
+      Math.round(r.grossPotentialRevenue),
+      Math.round(r.effectiveGrossIncome),
+      Math.round(r.operatingExpenses),
+      Math.round(r.maintenanceCost),
+      Math.round(r.capExReserve),
+      Math.round(r.netOperatingIncome),
+      r.debtService == null ? '' : Math.round(r.debtService),
+      r.netCashFlow == null ? '' : Math.round(r.netCashFlow),
+      r.cumulativeCashFlow == null ? '' : Math.round(r.cumulativeCashFlow),
+      r.dscr == null ? '' : r.dscr.toFixed(2),
+    ].join(',')
+  );
+  return [headers.join(','), ...lines].join('\n');
+}
 
 interface ProjectionTabProps {
   state: ProjectState;
@@ -19,42 +60,17 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
   model,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
+  const moneyC = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyCompact);
+  // Issues/Problems Found: The exit value label did not say the figure was net of sale cost.
+  // Fix/Solution Applied: The breakeven card says the exit value is net of sale cost. (Batboy_Supreme)
   const [viewMode, setViewMode] = useState<'monthly24' | 'byUseType' | 'capex'>('monthly24');
 
   const downloadProjectionCsv = () => {
-    const headers = [
-      'Month',
-      'Year',
-      'BlendedOccupancyPct',
-      'GrossPotentialRevenue',
-      'EffectiveGrossIncome',
-      'OperatingExpenses',
-      'MaintenanceCost',
-      'CapExReserve',
-      'NetOperatingIncome',
-      'DebtService',
-      'NetCashFlow',
-      'CumulativeCashFlow',
-      'DSCR',
-    ];
-    const lines = model.months24.map((r) =>
-      [
-        r.month,
-        r.year,
-        r.blendedOccupancyPct.toFixed(2),
-        Math.round(r.grossPotentialRevenue),
-        Math.round(r.effectiveGrossIncome),
-        Math.round(r.operatingExpenses),
-        Math.round(r.maintenanceCost),
-        Math.round(r.capExReserve),
-        Math.round(r.netOperatingIncome),
-        Math.round(r.debtService),
-        Math.round(r.netCashFlow),
-        Math.round(r.cumulativeCashFlow),
-        r.dscr.toFixed(2),
-      ].join(',')
-    );
-    const csv = [headers.join(','), ...lines].join('\n');
+    const csv = buildProjectionCsv(model);
+    if (csv == null) return;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -66,6 +82,7 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
 
   return (
     <div className="space-y-6">
+      <DscrWarning model={model} />
       {/* 2-Year Projection Settings & Executive Summary */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
@@ -82,7 +99,9 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
           <button
             type="button"
             onClick={downloadProjectionCsv}
-            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5 self-start whitespace-nowrap"
+            disabled={model.calculationBlocked}
+            title={model.calculationBlocked ? model.blockingErrors[0] || 'This project is not priced' : undefined}
+            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5 self-start whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Download 24-Mo CSV</span>
@@ -167,35 +186,39 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
           <div>
             <div className="text-slate-500 dark:text-slate-400">Year 1 EGI → Year 2 EGI</div>
             <div className="font-mono tabular-nums font-bold text-sm mt-0.5">
-              {formatCurrencyCompact(model.year1Summary.egi)} →{' '}
-              {formatCurrencyCompact(model.year2Summary.egi)}
+              {moneyC(model.year1Summary.egi)} →{' '}
+              {moneyC(model.year2Summary.egi)}
             </div>
           </div>
           <div>
             <div className="text-slate-500 dark:text-slate-400">Year 1 → Year 2 Maintenance</div>
             <div className="font-mono tabular-nums font-bold text-sm mt-0.5">
-              {formatCurrencyCompact(model.year1Summary.maintenance)} →{' '}
-              {formatCurrencyCompact(model.year2Summary.maintenance)}
+              {moneyC(model.year1Summary.maintenance)} →{' '}
+              {moneyC(model.year2Summary.maintenance)}
             </div>
           </div>
           <div>
             <div className="text-slate-500 dark:text-slate-400">Year 1 NOI → Year 2 NOI</div>
             <div className="font-mono tabular-nums font-bold text-sm text-emerald-700 dark:text-emerald-400 mt-0.5">
-              {formatCurrencyCompact(model.year1Summary.noi)} →{' '}
-              {formatCurrencyCompact(model.year2Summary.noi)}
+              {moneyC(model.year1Summary.noi)} →{' '}
+              {moneyC(model.year2Summary.noi)}
             </div>
           </div>
           <div>
             <div className="text-slate-500 dark:text-slate-400">24-Mo Cumulative NOI</div>
             <div className="font-mono tabular-nums font-bold text-sm text-blue-600 dark:text-blue-400 mt-0.5">
-              {formatCurrencyFull(model.twoYearCumulativeNOI)}
+              {money(model.twoYearCumulativeNOI)}
             </div>
           </div>
           <div>
-            <div className="text-slate-500 dark:text-slate-400">Monthly Operating Breakeven / Exit Value</div>
+            <div className="text-slate-500 dark:text-slate-400">
+              Breakeven / Exit Value (net of sale cost)
+            </div>
             <div className="font-mono tabular-nums font-bold text-sm mt-0.5">
               {model.breakevenMonth ? `Month ${model.breakevenMonth}` : 'Post-M24'} ·{' '}
-              {formatCurrencyCompact(model.impliedStabilizedValue)}
+              {model.impliedStabilizedValue == null
+                ? '—'
+                : moneyC(model.impliedStabilizedValue)}
             </div>
           </div>
         </div>
@@ -273,34 +296,38 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
                       {row.blendedOccupancyPct.toFixed(1)}%
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
-                      {formatCurrencyFull(row.effectiveGrossIncome)}
+                      {money(row.effectiveGrossIncome)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {formatCurrencyFull(row.operatingExpenses)}
+                      {money(row.operatingExpenses)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {formatCurrencyFull(row.maintenanceCost)}
+                      {money(row.maintenanceCost)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {formatCurrencyFull(row.capExReserve)}
+                      {money(row.capExReserve)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                      {formatCurrencyFull(row.netOperatingIncome)}
+                      {money(row.netOperatingIncome)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {formatCurrencyFull(row.debtService)}
+                      {row.debtService == null ? '—' : money(row.debtService)}
                     </td>
                     <td
                       className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${
-                        row.netCashFlow >= 0
+                        row.netCashFlow != null && row.netCashFlow >= 0
                           ? 'text-emerald-700 dark:text-emerald-400'
                           : 'text-red-600 dark:text-red-400'
                       }`}
                     >
-                      {formatCurrencyFull(row.netCashFlow)}
+                      {row.netCashFlow == null ? '—' : money(row.netCashFlow)}
                     </td>
                     <td className="py-2 pl-2 text-right font-mono tabular-nums">
-                      {model.hasDebtService ? `${row.dscr.toFixed(2)}x` : 'N/A (No Debt)'}
+                      {model.calculationBlocked || row.dscr == null
+                        ? '—'
+                        : model.hasDebtService
+                          ? `${row.dscr.toFixed(2)}x`
+                          : 'N/A (No Debt)'}
                     </td>
                   </tr>
                 ))}
@@ -401,24 +428,25 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
                       <td className="py-2.5 px-2 text-slate-500 dark:text-slate-400">
                         <div>{slot.archetype.revenueModelLabel}</div>
                         <div className="text-[11px] font-mono tabular-nums mt-0.5">
-                          +${slot.effectiveRevRateSF} Rev · -${slot.effectiveOpExSF} OpEx · -$
-                          {slot.effectiveMaintSF} Maint
+                          {model.calculationBlocked
+                            ? `+${slot.effectiveRevRateSF} Rev · -${slot.effectiveOpExSF} OpEx · -${slot.effectiveMaintSF} Maint`
+                            : `+$${slot.effectiveRevRateSF} Rev · -$${slot.effectiveOpExSF} OpEx · -$${slot.effectiveMaintSF} Maint`}
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        {formatCurrencyFull(y1Rev)}
+                        {money(y1Rev)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        {formatCurrencyFull(y1Exp)}
+                        {money(y1Exp)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        {formatCurrencyFull(y2Rev)}
+                        {money(y2Rev)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        {formatCurrencyFull(y2Exp)}
+                        {money(y2Exp)}
                       </td>
                       <td className="py-2.5 pl-2 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                        {formatCurrencyFull(margin2Yr)}
+                        {money(margin2Yr)}
                       </td>
                     </tr>
                   );
@@ -436,7 +464,7 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
               Facility Asset Lifecycle & Annual CapEx Replacement Sinking Fund
             </h3>
             <span className="text-xs font-mono tabular-nums font-semibold">
-              Annual Contribution: {formatCurrencyFull(model.annualCapExReserveTotal)} / yr
+              Annual Contribution: {money(model.annualCapExReserveTotal)} / yr
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -463,10 +491,10 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
                       {item.usefulLifeYears} yrs
                     </td>
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums">
-                      {formatCurrencyFull(item.replacementCost)}
+                      {money(item.replacementCost)}
                     </td>
                     <td className="py-2.5 pl-2 text-right font-mono tabular-nums font-semibold">
-                      {formatCurrencyFull(item.annualReserve)}
+                      {money(item.annualReserve)}
                     </td>
                   </tr>
                 ))}

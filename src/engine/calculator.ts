@@ -7,13 +7,12 @@ import {
   USE_TYPE_SECTORS,
 } from '../data/archetypes';
 import { US_COMPLIANCE_LIBRARY } from '../data/complianceLibrary';
-import { US_JURISDICTIONS } from '../data/jurisdictions';
 import {
   expandComplianceArchetypes,
   getStateBlueprintChecks,
   getStateCloseoutGates,
 } from './complianceCrossRef';
-import { ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj';
+import { jurisdictionForCode, ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj';
 import {
   CSIDivisionKey,
   FacilityArchetype,
@@ -22,6 +21,7 @@ import {
   USJurisdiction,
   UseTypeSlot,
 } from '../types/project';
+import { collectInputErrors } from './validateProject';
 
 export interface ArchetypeCsiDriver {
   key: CSIDivisionKey;
@@ -121,10 +121,10 @@ export interface MonthlyProjectionRow {
   maintenanceCost: number;
   capExReserve: number;
   netOperatingIncome: number;
-  debtService: number;
-  netCashFlow: number;
-  cumulativeCashFlow: number;
-  dscr: number;
+  debtService: number | null;
+  netCashFlow: number | null;
+  cumulativeCashFlow: number | null;
+  dscr: number | null;
   slotBreakdown: Record<
     number,
     {
@@ -184,8 +184,8 @@ export interface ComputedProjectModel {
   totalDevelopmentCost: number;
   sponsorEquityAmount: number;
   drawSchedule: DrawScheduleRow[];
-  monthlyPermanentDebtService: number;
-  annualPermanentDebtService: number;
+  monthlyPermanentDebtService: number | null;
+  annualPermanentDebtService: number | null;
   // Engineering & Civil / Stormwater / Irrigation
   buildingHeightFt: number;
   footprintSF: number;
@@ -254,8 +254,8 @@ export interface ComputedProjectModel {
     maintenance: number;
     capEx: number;
     noi: number;
-    debtService: number;
-    netCashFlow: number;
+    debtService: number | null;
+    netCashFlow: number | null;
   };
   year2Summary: {
     grossPotentialRev: number;
@@ -264,15 +264,19 @@ export interface ComputedProjectModel {
     maintenance: number;
     capEx: number;
     noi: number;
-    debtService: number;
-    netCashFlow: number;
+    debtService: number | null;
+    netCashFlow: number | null;
   };
   twoYearCumulativeNOI: number;
   breakevenMonth: number | null;
   stabilizedYieldOnCostPct: number;
-  year2DSCR: number;
+  year2DSCR: number | null;
   hasDebtService: boolean;
-  impliedStabilizedValue: number;
+  impliedStabilizedValue: number | null;
+  inputErrors: string[];
+  fieldErrors: Record<string, string>;
+  blockingErrors: string[];
+  calculationBlocked: boolean;
   // Readiness & Quality Metrics
   redlineOpenCostImpact: number;
   redlineScheduleImpactDays: number;
@@ -482,7 +486,8 @@ function solveCapitalStack(input: {
 }
 
 export function calculateProjectModel(state: ProjectState): ComputedProjectModel {
-  const jurisdiction = US_JURISDICTIONS[state.stateCode] || US_JURISDICTIONS.TX;
+  const { inputErrors, fieldErrors, blockingErrors } = collectInputErrors(state);
+  const jurisdiction = jurisdictionForCode(state.stateCode).jurisdiction;
   const localContext = resolveLocalJurisdiction(state);
   const blendedLocationFactor =
     localContext.effectiveCci * 0.58 + localContext.effectiveLabor * 0.42;
@@ -507,8 +512,11 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   const activeSlots: EnrichedUseSlot[] = state.useTypes
     .filter((u) => u.active && Number(u.gsf) > 0)
-    .map((slot) => {
-      const archetype = FACILITY_ARCHETYPES[slot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+    .flatMap((slot) => {
+      // Issues/Problems Found: An unknown use type was silently calculated as a commercial office.
+      // Fix/Solution Applied: Skip that scope and report it as an input error instead of substituting office. (Batboy_Supreme)
+      const archetype = FACILITY_ARCHETYPES[slot.type];
+      if (!archetype) return [];
       const gsf = Math.max(0, Number(slot.gsf) || 0);
       const nsf = gsf * archetype.efficiencyRatio;
       const occupants = Math.ceil(gsf / Math.max(1, archetype.occupantLoadFactor));
@@ -571,7 +579,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
           ? Number(slot.customMaintSF)
           : archetype.maintenanceSFAnnual;
 
-      return {
+      return [{
         ...slot,
         gsf,
         archetype,
@@ -590,7 +598,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
         effectiveRevRateSF,
         effectiveOpExSF,
         effectiveMaintSF,
-      };
+      }];
     });
 
   CSI_DIVISIONS_META.forEach((d) => {
@@ -741,13 +749,19 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const totalSoftCost = roundCents(aeFees + permitsAndInspections + developerFee);
 
   // Capital Stack & S-Curve Construction Draw Schedule
+  // Issues/Problems Found: A non-numeric land, FF&E, or reserve amount became NaN and then a $0 development cost.
+  // Fix/Solution Applied: Use the amount only when it is a finite number. Otherwise the project is blocked and that zero is not a price. (Batboy_Supreme)
+  const finiteMoney = (value: unknown) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
+  };
   const preFinanceCost = roundCents(
-    Math.max(0, Number(state.landCost)) +
+    finiteMoney(state.landCost) +
       totalHardCost +
       ownerReserve +
       totalSoftCost +
-      Math.max(0, Number(state.ffeCost)) +
-      Math.max(0, Number(state.operatingReserve))
+      finiteMoney(state.ffeCost) +
+      finiteMoney(state.operatingReserve)
   );
 
   const effectiveSeniorRatePct =
@@ -774,6 +788,13 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     constMonths,
     accrueMezz: state.fundingMode === 'PRIVATE_LOAN',
   });
+  if (capitalStack.unsolvable) {
+    const message = 'Financing cost cannot be solved because interest and fees consume the whole project cost.';
+    inputErrors.push(message);
+    blockingErrors.push(message);
+    fieldErrors.seniorRatePct = 'Financing cost cannot be solved at these rates and term.';
+  }
+  const calculationBlocked = blockingErrors.length > 0;
   const seniorDebtAmount = capitalStack.seniorDebtAmount;
   const mezzOrGrantAmount = capitalStack.mezzOrGrantAmount;
   const sponsorEquityAmount = capitalStack.sponsorEquityAmount;
@@ -784,20 +805,29 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // Permanent Takeout Debt Service
   const rPermMonth = effectivePermRatePct / 100 / 12;
-  const nPermMonths = Math.max(1, Number(state.permAmortYrs) || 30) * 12;
-  const monthlySeniorDebtService =
-    seniorDebtAmount > 0
-      ? rPermMonth > 0
-        ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
-          (Math.pow(1 + rPermMonth, nPermMonths) - 1)
-        : seniorDebtAmount / nPermMonths
-      : 0;
-  const monthlyMezzDebtService =
-    state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
-      ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
-      : 0;
-  const monthlyPermanentDebtService = monthlySeniorDebtService + monthlyMezzDebtService;
-  const annualPermanentDebtService = monthlyPermanentDebtService * 12;
+  const amortRaw = Number(state.permAmortYrs);
+  // Issues/Problems Found: A zero or blank amortization was replaced with 30 years, and a negative term was clamped to one month.
+  // Fix/Solution Applied: Leave monthly debt service, annual debt service, and DSCR unset when the term is not a positive number. There is no fallback term. (Batboy_Supreme)
+  const amortBlocked = !Number.isFinite(amortRaw) || amortRaw <= 0;
+  let monthlyPermanentDebtService: number | null = null;
+  let annualPermanentDebtService: number | null = null;
+  if (!amortBlocked) {
+    const nPermMonths = amortRaw * 12;
+    const monthlySeniorDebtService =
+      seniorDebtAmount > 0
+        ? rPermMonth > 0
+          ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
+            (Math.pow(1 + rPermMonth, nPermMonths) - 1)
+          : seniorDebtAmount / nPermMonths
+        : 0;
+    const monthlyMezzDebtService =
+      state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
+        ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
+        : 0;
+    const monthlyDebtCents = toCents(monthlySeniorDebtService + monthlyMezzDebtService);
+    monthlyPermanentDebtService = fromCents(monthlyDebtCents);
+    annualPermanentDebtService = fromCents(monthlyDebtCents * 12);
+  }
 
   // Engineering, Egress, Civil Stormwater & Irrigation
   const buildingHeightFt =
@@ -967,7 +997,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // 24-Month Operations, Maintenance & Financial Projection
   const months24: MonthlyProjectionRow[] = [];
-  let cumulativeCashFlow = 0;
+  let cumulativeCashFlow: number | null = 0;
 
   for (let m = 1; m <= 24; m++) {
     const year: 1 | 2 = m <= 12 ? 1 : 2;
@@ -1033,10 +1063,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       -maintenanceCost,
     ]);
     const debtService = monthlyPermanentDebtService;
-    const netCashFlow = sumMoney([netOperatingIncome, -capExReserve, -debtService]);
-    cumulativeCashFlow = sumMoney([cumulativeCashFlow, netCashFlow]);
-    const hasDebtServiceMonthly = debtService > 0;
-    const dscr = hasDebtServiceMonthly ? netOperatingIncome / debtService : 0;
+    const netCashFlow =
+      debtService == null
+        ? null
+        : sumMoney([netOperatingIncome, -capExReserve, -debtService]);
+    cumulativeCashFlow =
+      netCashFlow == null || cumulativeCashFlow == null
+        ? null
+        : sumMoney([cumulativeCashFlow, netCashFlow]);
+    const dscr =
+      debtService == null ? null : debtService > 0 ? netOperatingIncome / debtService : 0;
 
     months24.push({
       month: m,
@@ -1063,8 +1099,12 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     maintenance: sumMoney(rows.map((r) => r.maintenanceCost)),
     capEx: sumMoney(rows.map((r) => r.capExReserve)),
     noi: sumMoney(rows.map((r) => r.netOperatingIncome)),
-    debtService: sumMoney(rows.map((r) => r.debtService)),
-    netCashFlow: sumMoney(rows.map((r) => r.netCashFlow)),
+    debtService: rows.some((r) => r.debtService == null)
+      ? null
+      : sumMoney(rows.map((r) => r.debtService as number)),
+    netCashFlow: rows.some((r) => r.netCashFlow == null)
+      ? null
+      : sumMoney(rows.map((r) => r.netCashFlow as number)),
   });
 
   const year1Summary = sumYear(months24.slice(0, 12));
@@ -1073,19 +1113,28 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // Issues/Problems Found: Breakeven was the first month with a positive cash flow, even when the project was still behind on a cumulative basis.
   // Fix/Solution Applied: Breakeven is the first month whose cumulative cash flow is no longer negative. (Batboy_Supreme)
-  const firstPos = months24.find((r) => r.cumulativeCashFlow >= 0);
+  const firstPos = months24.find(
+    (r) => r.cumulativeCashFlow != null && r.cumulativeCashFlow >= 0
+  );
   const breakevenMonth = firstPos ? firstPos.month : null;
 
   const stabilizedYieldOnCostPct =
     totalDevelopmentCost > 0 ? (year2Summary.noi / totalDevelopmentCost) * 100 : 0;
-  const hasDebtService = annualPermanentDebtService > 0;
-  const year2DSCR = hasDebtService ? year2Summary.noi / annualPermanentDebtService : 0;
+  const hasDebtService = annualPermanentDebtService != null && annualPermanentDebtService > 0;
+  const year2DSCR =
+    annualPermanentDebtService == null
+      ? null
+      : hasDebtService
+        ? year2Summary.noi / annualPermanentDebtService
+        : 0;
   const saleCostPct = Math.min(100, Math.max(0, Number(state.exitSaleCostPct) || 0));
+  // Issues/Problems Found: A 0% cap rate divided into nothing and the value was reported as $0.
+  // Fix/Solution Applied: Leave the value unset and keep the cap-rate error when the rate is not greater than zero. Sale cost is still deducted when the rate is valid. (Batboy_Supreme)
   const capRate = Number(state.exitCapRatePct);
   const impliedStabilizedValue =
     Number.isFinite(capRate) && capRate > 0
       ? roundCents((year2Summary.noi / (capRate / 100)) * (1 - saleCostPct / 100))
-      : 0;
+      : null;
 
   // Readiness & Quality Metrics
   const openRedlines = state.redlines.filter((r) => r.status !== 'Closed');
@@ -1260,6 +1309,10 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     year2DSCR,
     hasDebtService,
     impliedStabilizedValue,
+    inputErrors,
+    fieldErrors,
+    blockingErrors,
+    calculationBlocked,
     redlineOpenCostImpact,
     redlineScheduleImpactDays,
     blueprintCompletionPct,
@@ -1311,6 +1364,20 @@ export function sumMoney(values: number[]): number {
   let cents = 0;
   for (const value of values) cents += toCents(value);
   return fromCents(cents);
+}
+
+export function gatedAmount(
+  blocked: boolean,
+  errors: string[],
+  value: number | null | undefined,
+  format: (n: number) => string,
+  headline = false
+): string {
+  // Issues/Problems Found: A blocked project still printed dollar totals and ratios next to the error.
+  // Fix/Solution Applied: When the project is blocked, show the first blocking error on the headline total and a dash for every other money or ratio figure. (Batboy_Supreme)
+  if (blocked) return headline ? errors[0] || '—' : '—';
+  if (value == null || !Number.isFinite(value)) return '—';
+  return format(value);
 }
 
 export function formatCurrencyCompact(value: number): string {

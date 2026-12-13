@@ -10,7 +10,7 @@ import {
   TX_COASTAL_WPI8_CITIES,
   TX_COASTAL_WPI8_COUNTIES,
 } from '../data/localAhjProfiles';
-import { ProjectState } from '../types/project';
+import { ProjectState, USJurisdiction } from '../types/project';
 
 export interface ResolvedLocalJurisdiction {
   countyTerm: CountySubdivisionTerm;
@@ -132,8 +132,29 @@ export function applyStateChangeWithLocalReset(
   };
 }
 
+export function jurisdictionForCode(code: string): { jurisdiction: USJurisdiction; recognized: boolean } {
+  const known = US_JURISDICTIONS[code];
+  if (known) return { jurisdiction: known, recognized: true };
+  // Issues/Problems Found: An unrecognized state code was priced as Texas.
+  // Fix/Solution Applied: Leave cost, labor, and tax at zero and block the result instead of publishing a Texas price. (Batboy_Supreme)
+  return {
+    recognized: false,
+    jurisdiction: {
+      ...US_JURISDICTIONS.TX,
+      code: code || '??',
+      name: 'Unknown jurisdiction',
+      cci: 0,
+      labor: 0,
+      tax: 0,
+      adoptedCode: 'Unknown jurisdiction',
+      buildingCodeFamily: 'Unknown — select a US state or territory',
+      specialtyCodes: ['State code was not recognized'],
+    },
+  };
+}
+
 export function resolveLocalJurisdiction(state: ProjectState): ResolvedLocalJurisdiction {
-  const jur = US_JURISDICTIONS[state.stateCode] || US_JURISDICTIONS.TX;
+  const jur = jurisdictionForCode(state.stateCode).jurisdiction;
   const suggestions = STATE_LOCAL_SUGGESTIONS[jur.code] || {
     countyTerm: 'County',
     counties: [`${jur.name} County`],
