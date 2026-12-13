@@ -189,6 +189,7 @@ export interface ComputedProjectModel {
   irrigationZonesCount: number;
   stormwaterHarvestOffsetPct: number;
   concreteVolumeCY: number;
+  belowGradeExcavationCY: number;
   rebarTons: number;
   structuralSteelTons: number;
   coolingTons: number;
@@ -216,6 +217,8 @@ export interface ComputedProjectModel {
     equipmentAmount: number;
     estCrewHours: number;
     warrantyYears: number;
+    awardedBidAmount: number;
+    bidVariance: number;
   }[];
   capExSchedule: {
     id: string;
@@ -259,7 +262,11 @@ export interface ComputedProjectModel {
   blueprintCompletionPct: number;
   sheetChecklistPct: number;
   commissioningPct: number;
+  punchlistCompletionPct: number;
   turnoverReadinessPct: number;
+  awardedBidsTotal: number;
+  awardedTradesBudgetTotal: number;
+  awardedBidsVariance: number;
   retainageHeldAmount: number;
   complianceScorePct: number;
 }
@@ -375,9 +382,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       };
     });
 
-  const directTradeSubtotal = CSI_DIVISIONS_META.reduce(
-    (sum, d) => sum + csiTotalsMap[d.key],
-    0
+  CSI_DIVISIONS_META.forEach((d) => {
+    if (d.key === 'd01') {
+      csiTotalsMap.d01 = 0;
+    } else {
+      csiTotalsMap[d.key] = roundCents(csiTotalsMap[d.key]);
+    }
+  });
+
+  const directTradeSubtotal = roundCents(
+    CSI_DIVISIONS_META.reduce((sum, d) => sum + csiTotalsMap[d.key], 0)
   );
 
   const csiResults: CSIDivisionResult[] = CSI_DIVISIONS_META.map((d) => {
@@ -428,7 +442,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // Compute trade breakdowns early for dynamic material tax basis
   const tempTradeBudgets = TRADES_MASTER_LIST.map((t) => {
-    const totalBudget = t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0);
+    const totalBudget = roundCents(t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0));
     const materialAmount = totalBudget * (t.materialSharePct / 100);
     return { totalBudget, materialAmount };
   });
@@ -438,47 +452,58 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const effectiveMaterialShare = weightedMaterialShare > 0 ? weightedMaterialShare : 0.48;
 
   // Markups & Hard Cost
-  const gcConditions = directTradeSubtotal * (Math.max(0, state.gcConditionsPct) / 100);
-  const gcFee = (directTradeSubtotal + gcConditions) * (Math.max(0, state.gcFeePct) / 100);
-  const insuranceAndBonding =
-    (directTradeSubtotal + gcConditions + gcFee) * (Math.max(0, state.insuranceBondPct) / 100);
-  const stateSalesTaxAllowance =
+  const gcConditions = roundCents(directTradeSubtotal * (Math.max(0, state.gcConditionsPct) / 100));
+  const gcFee = roundCents((directTradeSubtotal + gcConditions) * (Math.max(0, state.gcFeePct) / 100));
+  const insuranceAndBonding = roundCents(
+    (directTradeSubtotal + gcConditions + gcFee) * (Math.max(0, state.insuranceBondPct) / 100)
+  );
+  const stateSalesTaxAllowance = roundCents(
     state.fundingMode === 'PUBLIC_BOND'
       ? 0
-      : directTradeSubtotal * effectiveMaterialShare * (localContext.effectiveTaxPct / 100);
-  const designContingency =
-    directTradeSubtotal * (Math.max(0, state.designContingencyPct) / 100);
-  const constContingency =
-    directTradeSubtotal * (Math.max(0, state.constContingencyPct) / 100);
-  const ownerContingency =
-    directTradeSubtotal * (Math.max(0, state.ownerContingencyPct) / 100);
-  const escalationAllowance =
-    directTradeSubtotal * (Math.max(0, state.escalationPct) / 100);
+      : directTradeSubtotal * effectiveMaterialShare * (localContext.effectiveTaxPct / 100)
+  );
+  const designContingency = roundCents(
+    directTradeSubtotal * (Math.max(0, state.designContingencyPct) / 100)
+  );
+  const constContingency = roundCents(
+    directTradeSubtotal * (Math.max(0, state.constContingencyPct) / 100)
+  );
+  const ownerContingency = roundCents(
+    directTradeSubtotal * (Math.max(0, state.ownerContingencyPct) / 100)
+  );
+  const escalationAllowance = roundCents(
+    directTradeSubtotal * (Math.max(0, state.escalationPct) / 100)
+  );
 
   const approvedCOs = state.changeOrders.filter((c) => c.status === 'Approved');
-  const approvedChangeOrdersTotal = approvedCOs.reduce((s, c) => s + Number(c.amount || 0), 0);
+  const approvedChangeOrdersTotal = roundCents(
+    approvedCOs.reduce((s, c) => s + Number(c.amount || 0), 0)
+  );
   const approvedChangeOrderDays = approvedCOs.reduce((s, c) => s + Number(c.daysAdded || 0), 0);
 
-  const totalHardCost =
+  const totalHardCost = roundCents(
     directTradeSubtotal +
-    gcConditions +
-    gcFee +
-    insuranceAndBonding +
-    stateSalesTaxAllowance +
-    designContingency +
-    constContingency +
-    ownerContingency +
-    escalationAllowance +
-    approvedChangeOrdersTotal;
+      gcConditions +
+      gcFee +
+      insuranceAndBonding +
+      stateSalesTaxAllowance +
+      designContingency +
+      constContingency +
+      ownerContingency +
+      escalationAllowance +
+      approvedChangeOrdersTotal
+  );
 
   // Soft Costs
-  const aeFees = totalHardCost * (Math.max(0, state.aeFeePct) / 100);
-  const permitsAndInspections =
-    totalHardCost * (Math.max(0, state.permitsInspectionPct) / 100);
-  const developerFee =
+  const aeFees = roundCents(totalHardCost * (Math.max(0, state.aeFeePct) / 100));
+  const permitsAndInspections = roundCents(
+    totalHardCost * (Math.max(0, state.permitsInspectionPct) / 100)
+  );
+  const developerFee = roundCents(
     (totalHardCost + aeFees + permitsAndInspections) *
-    (Math.max(0, state.developerFeePct) / 100);
-  const totalSoftCost = aeFees + permitsAndInspections + developerFee;
+      (Math.max(0, state.developerFeePct) / 100)
+  );
+  const totalSoftCost = roundCents(aeFees + permitsAndInspections + developerFee);
 
   // Capital Stack & S-Curve Construction Draw Schedule
   const preFinanceCost =
@@ -632,7 +657,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       ? Math.min(100, (requiredDetentionGallons / weeklyIrrigationGallons) * 100)
       : 0;
 
-  const concreteVolumeCY = csiTotalsMap.d03 / Math.max(1, 960 * blendedLocationFactor);
+  const superConcreteCY = csiTotalsMap.d03 / Math.max(1, 960 * blendedLocationFactor);
+  const belowGradeConcreteCY =
+    totalBuildingGSF > 0 && Number(state.storiesBelow) > 0
+      ? (footprintSF * Number(state.storiesBelow) * 0.45) / 27
+      : 0;
+  const concreteVolumeCY = superConcreteCY + belowGradeConcreteCY;
+  const belowGradeExcavationCY =
+    totalBuildingGSF > 0 && Number(state.storiesBelow) > 0
+      ? (footprintSF * Number(state.storiesBelow) * Math.max(8, Number(state.floorHeightFt) || 12) * 1.15) / 27
+      : 0;
   const rebarTons = concreteVolumeCY * 0.068;
   const structuralSteelTons =
     (csiTotalsMap.d05 + csiTotalsMap.d13 * 0.5) / Math.max(1, 5450 * blendedLocationFactor);
@@ -660,14 +694,27 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       ? Math.max(1, Math.ceil(totalBuildingGSF / 55000))
       : 0;
 
-  // All Trades Breakdown
+  // All Trades Breakdown & Awarded Bids Buyout Variance
+  const awardedBids = (state.bids || []).filter((b) => b.awarded);
   const tradeBreakdowns = TRADES_MASTER_LIST.map((t) => {
-    const totalBudget = t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0);
+    const totalBudget = roundCents(t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0));
     const adjustedCrewRateHr = t.baseCrewRateHr * localContext.effectiveLabor;
-    const laborAmount = totalBudget * (t.laborSharePct / 100);
-    const materialAmount = totalBudget * (t.materialSharePct / 100);
-    const equipmentAmount = totalBudget * (t.equipmentSharePct / 100);
+    const laborAmount = roundCents(totalBudget * (t.laborSharePct / 100));
+    const materialAmount = roundCents(totalBudget * (t.materialSharePct / 100));
+    const equipmentAmount = roundCents(totalBudget * (t.equipmentSharePct / 100));
     const estCrewHours = adjustedCrewRateHr > 0 ? laborAmount / adjustedCrewRateHr : 0;
+
+    const matchingBids = awardedBids.filter((b) => b.tradeCode === t.tradeCode);
+    const awardedBidAmount = roundCents(
+      matchingBids.reduce(
+        (sum, b) =>
+          sum +
+          (Number(b.baseBid || 0) + Number(b.alternates || 0) + Number(b.exclusionsAdj || 0)),
+        0
+      )
+    );
+    const bidVariance = awardedBidAmount > 0 ? roundCents(awardedBidAmount - totalBudget) : 0;
+
     return {
       tradeCode: t.tradeCode,
       tradeName: t.tradeName,
@@ -681,8 +728,20 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       equipmentAmount,
       estCrewHours,
       warrantyYears: t.warrantyYears,
+      awardedBidAmount,
+      bidVariance,
     };
   });
+
+  const awardedBidsTotal = roundCents(
+    tradeBreakdowns.reduce((sum, t) => sum + t.awardedBidAmount, 0)
+  );
+  const awardedTradesBudgetTotal = roundCents(
+    tradeBreakdowns
+      .filter((t) => t.awardedBidAmount > 0)
+      .reduce((sum, t) => sum + t.totalBudget, 0)
+  );
+  const awardedBidsVariance = roundCents(awardedBidsTotal - awardedTradesBudgetTotal);
 
   // Facility Asset Lifecycle CapEx Schedule
   const capExSchedule = CAPEX_ASSET_CLASSES.map((c) => {
@@ -842,6 +901,13 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const commissioningPct =
     cxVals.length > 0 ? (cxVals.filter(Boolean).length / cxVals.length) * 100 : 0;
 
+  const punchlistTotal = Number(state.punchlistTotal) || 0;
+  const punchlistClosed = Number(state.punchlistClosed) || 0;
+  const punchlistCompletionPct =
+    punchlistTotal > 0
+      ? Math.min(100, (Math.max(0, punchlistClosed) / punchlistTotal) * 100)
+      : 100;
+
   const stateCloseoutGates = getStateCloseoutGates(state.stateCode, localContext);
   const baseCloseoutKeys = [
     'aia_g704',
@@ -860,10 +926,14 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const checkedCloseoutItems = allCloseoutKeys.filter((k) =>
     Boolean(state.closeoutChecks[k])
   ).length;
-  const turnoverReadinessPct =
+  const rawCloseoutReadinessPct =
     allCloseoutKeys.length > 0
       ? Math.min(100, (checkedCloseoutItems / allCloseoutKeys.length) * 100)
       : 0;
+  const turnoverReadinessPct =
+    punchlistTotal > 0
+      ? rawCloseoutReadinessPct * 0.75 + punchlistCompletionPct * 0.25
+      : rawCloseoutReadinessPct;
 
   const retainageHeldAmount = totalHardCost * (Math.max(0, state.retainageHeldPct) / 100);
 
@@ -977,10 +1047,19 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     blueprintCompletionPct,
     sheetChecklistPct,
     commissioningPct,
+    punchlistCompletionPct,
     turnoverReadinessPct,
+    awardedBidsTotal,
+    awardedTradesBudgetTotal,
+    awardedBidsVariance,
     retainageHeldAmount,
     complianceScorePct,
+    belowGradeExcavationCY,
   };
+}
+
+export function roundCents(n: number): number {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 }
 
 export function formatCurrencyCompact(value: number): string {

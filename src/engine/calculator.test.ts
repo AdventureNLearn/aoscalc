@@ -16,7 +16,7 @@ import {
   US_COMPLIANCE_LIBRARY,
 } from '../data/complianceLibrary';
 import { JURISDICTION_LIST, US_JURISDICTIONS } from '../data/jurisdictions';
-import { calculateProjectModel, formatArea, formatCurrencyCompact } from './calculator';
+import { calculateProjectModel, formatArea, formatCurrencyCompact, roundCents } from './calculator';
 import {
   compareJurisdictions,
   filterComplianceStandards,
@@ -650,4 +650,51 @@ test('regression suite for 5 targeted engine fixes', () => {
   );
   assert.ok(initialModel.gcConditions > 0, 'gcConditions must be greater than zero');
 });
+
+test('regression suite for 4 targeted engine improvements', () => {
+  // 1. Punchlist & Turnover Readiness
+  const pState = createInitialProjectState();
+  pState.punchlistTotal = 50;
+  pState.punchlistClosed = 25; // 50% punchlist completion
+  const pModel = calculateProjectModel(pState);
+  assert.equal(pModel.punchlistCompletionPct, 50);
+
+  // 2. Awarded Bids Buyout Variance
+  const bState = createInitialProjectState();
+  bState.bids = [
+    { id: 'b1', tradeCode: 'TRD-06', bidderName: 'Test Bidder', baseBid: 10000000, alternates: 0, exclusionsAdj: 0, bonded: true, awarded: true }
+  ];
+  const bModel = calculateProjectModel(bState);
+  assert.ok(bModel.awardedBidsTotal > 0);
+  assert.ok(bModel.awardedTradesBudgetTotal > 0);
+  assert.equal(bModel.awardedBidsVariance, roundCents(bModel.awardedBidsTotal - bModel.awardedTradesBudgetTotal));
+  const trd06 = bModel.tradeBreakdowns.find((t) => t.tradeCode === 'TRD-06')!;
+  assert.equal(trd06.awardedBidAmount, 10000000);
+
+  // 3. storiesBelow Excavation & Concrete Sizing
+  const sState = createInitialProjectState();
+  sState.storiesAbove = 5;
+  sState.storiesBelow = 2;
+  const sModel = calculateProjectModel(sState);
+  assert.ok(sModel.belowGradeExcavationCY > 0);
+
+  const civilOnlyState = createBlankProjectState('TX');
+  civilOnlyState.useTypes[0] = {
+    ...civilOnlyState.useTypes[0],
+    active: true,
+    type: 'Stormwater_Civil',
+    gsf: 50000,
+  };
+  civilOnlyState.storiesBelow = 2;
+  const civilM = calculateProjectModel(civilOnlyState);
+  assert.equal(civilM.belowGradeExcavationCY, 0);
+
+  // 4. Exact Cent-Level Rounding Reconciliation
+  const cModel = calculateProjectModel(createInitialProjectState());
+  const csiSum = CSI_DIVISIONS_META.reduce((sum, d) => sum + cModel.csiResults.find((r) => r.key === d.key)!.subtotal, 0);
+  assert.equal(roundCents(csiSum), cModel.directTradeSubtotal, 'sum(csiResults.subtotal) === directTradeSubtotal to exact cent');
+  assert.equal(cModel.totalHardCost, roundCents(cModel.totalHardCost));
+  assert.equal(cModel.totalSoftCost, roundCents(cModel.totalSoftCost));
+});
+
 
