@@ -8,6 +8,7 @@ import {
 import { REGULATORY_DOMAINS, US_COMPLIANCE_LIBRARY } from '../data/complianceLibrary';
 import { US_JURISDICTIONS } from '../data/jurisdictions';
 import { ProjectState } from '../types/project';
+import { getEngineIife } from './engineIife';
 
 /**
  * Generates a 100% self-contained, zero-dependency, offline-capable HTML calculator
@@ -28,7 +29,7 @@ export function generateStandaloneHtml(currentState: ProjectState): string {
     compliance: US_COMPLIANCE_LIBRARY,
   }).replace(/<\//g, '<\\/');
 
-  return `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
@@ -158,96 +159,33 @@ function exportJson(){
   a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));
   a.download=(S.projectName||'project').replace(/\\s+/g,'_')+'.json'; a.click();
 }
+/*__MERIDIAN_ENGINE__*/
 function calc(){
-  const jur = DATA.jurisdictions[S.stateCode] || DATA.jurisdictions.TX;
-  const cciMult = 1 + (Math.min(60, Math.max(-35, Number(S.localCciAdjPct)||0))/100);
-  const effCci = jur.cci * cciMult;
-  const effLabor = jur.labor * cciMult;
-  const effTax = Math.max(0, jur.tax + (Number(S.localTaxAddPct)||0));
-  const loc = effCci*0.58 + effLabor*0.42;
-  const cityClean = String(S.cityName||'').trim();
-  const countyClean = String(S.countyName||'').trim();
-  const locLbl = cityClean && countyClean ? \`\${cityClean} (\${countyClean}), \${S.stateCode}\` : cityClean ? \`\${cityClean}, \${S.stateCode}\` : countyClean ? \`\${countyClean}, \${S.stateCode}\` : S.stateCode;
-  const csi = {}; DATA.csiMeta.forEach(d=>csi[d.key]=0);
-  let gsf=0,nsf=0,bldg=0,civil=0,occ=0,coolTons=0,peakKva=0;
-  const slots = S.useTypes.filter(u=>u.active && Number(u.gsf)>0).map(u=>{
-    const a = DATA.archetypes[u.type] || DATA.archetypes.Commercial_Office;
-    const g = Number(u.gsf)||0; const n = g*a.efficiencyRatio;
-    const base = Number(u.customCostSF)>0?Number(u.customCostSF):a.baseCostSF;
-    const adj = base*loc; const dc = g*adj;
-    const disp = (u.customLabel && String(u.customLabel).trim()) ? String(u.customLabel).trim() : a.label;
-    const units = (g>0 && a.sfPerProgramUnit>0) ? Math.round(g/a.sfPerProgramUnit) : 0;
-    gsf+=g; nsf+=n; if(a.isCivilInfrastructure) civil+=g; else bldg+=g;
-    occ+=Math.ceil(g/Math.max(1,a.occupantLoadFactor));
-    if(a.coolingSfPerTon>0) coolTons += g/a.coolingSfPerTon;
-    peakKva += (g*(a.electricalWattsPerSF||12)*0.8)/1000;
-    const wt = Object.values(a.weights).reduce((x,y)=>x+y,0)||100;
-    DATA.csiMeta.forEach(d=>{ csi[d.key]+= dc*((a.weights[d.key]||0)/wt)*(S.csiUserMultipliers[d.key]??1); });
+  // Issues/Problems Found: This export recalculated cost, debt, interest, and NOI with a second formula that did not match the live project.
+  // Fix/Solution Applied: Call the bundled live calculator and only rename fields for this page. (Batboy_Supreme)
+  const M = MeridianEngine.calculateProjectModel(S);
+  const slots = M.activeSlots.map(function(s){
     return {
-      ...u, a, g, n, adj, dc, disp, units,
-      rev: Number(u.customRevRateSF)>0?Number(u.customRevRateSF):a.defaultRevPerSFAnnual,
-      opexRate: Number(u.customOpExSF)>0?Number(u.customOpExSF):a.defaultOpExPerSFAnnual,
-      maintRate: Number(u.customMaintSF)>0?Number(u.customMaintSF):a.maintenanceSFAnnual
+      a: s.archetype, g: s.gsf, n: s.nsf, adj: s.adjustedCostSF, dc: s.directCost,
+      disp: s.displayLabel, units: s.estimatedProgramUnits,
+      rev: s.effectiveRevRateSF, opexRate: s.effectiveOpExSF, maintRate: s.effectiveMaintSF,
+      stabilizedOccPct: s.stabilizedOccPct, id: s.id, type: s.type, customLabel: s.customLabel
     };
   });
-  const basisMode = S.markupBasisMode || 'STANDARD_COMMERCIAL';
-  const direct = Object.values(csi).reduce((x,y)=>x+y,0);
-  const gcCond = direct*(S.gcConditionsPct/100);
-  const gcFee = (direct+gcCond)*(S.gcFeePct/100);
-  const ins = (direct+gcCond+gcFee)*(S.insuranceBondPct/100);
-  const tax = S.fundingMode==='PUBLIC_BOND'?0:direct*0.48*(effTax/100);
-  const burdenedSub = direct+gcCond+gcFee+ins+tax;
-  const contBase = basisMode==='STANDARD_COMMERCIAL'?burdenedSub:direct;
-  const designC = contBase*(S.designContingencyPct/100);
-  const constC = contBase*(S.constContingencyPct/100);
-  const ownerC = contBase*(S.ownerContingencyPct/100);
-  const escC = contBase*(S.escalationPct/100);
-  const ownerRes = basisMode==='STANDARD_COMMERCIAL'?ownerC:0;
-  const hard = basisMode==='STANDARD_COMMERCIAL'? burdenedSub+designC+constC+escC : burdenedSub+designC+constC+ownerC+escC;
-  const soft = hard*((S.aeFeePct+S.permitsInspectionPct+S.developerFeePct)/100);
-  const preFin = Number(S.landCost)+hard+ownerRes+soft+Number(S.ffeCost)+Number(S.operatingReserve);
-  const srLoan = preFin*(S.seniorDebtPct/100);
-  const srRate = S.fundingMode==='PUBLIC_BOND'?Math.max(2.8,S.seniorRatePct-2.1):S.seniorRatePct;
-  const intRes = srLoan*0.56*(srRate/100)*(S.constMonths/12);
-  const orig = srLoan*(S.originationFeePct/100);
-  const tdc = preFin+intRes+orig;
-  const pRate = (S.fundingMode==='PUBLIC_BOND'?Math.max(3.1,S.permRatePct-1.75):S.permRatePct)/100/12;
-  const nM = (S.permAmortYrs||30)*12;
-  const mDebt = srLoan>0&&pRate>0 ? srLoan*(pRate*Math.pow(1+pRate,nM))/(Math.pow(1+pRate,nM)-1) : 0;
-  const capexYr = DATA.capex.reduce((s,c)=>s+(hard*(c.shareOfHardCostPct/100))/c.usefulLifeYears,0);
-  const m24=[]; let cum=0;
-  for(let m=1;m<=24;m++){
-    const y2=m>12; const rE=y2?1+S.yr2RevEscPct/100:1; const oE=y2?1+S.yr2OpExEscPct/100:1;
-    const wM=m>S.warrantyMonths?1+S.postWarrantyStepPct/100:1;
-    let egi=0,op=0,mt=0,wOcc=0;
-    slots.forEach(s=>{
-      const oc=Math.min(s.stabilizedOccPct, s.m1OccPct+(m-1)*s.monthlyAbsorptionPct);
-      wOcc+=oc*s.g;
-      egi+=((s.n*s.rev)/12)*rE*(oc/100);
-      op+=((s.g*s.opexRate)/12)*(0.65+0.35*(oc/100))*oE*effCci;
-      mt+=((s.g*s.maintRate)/12)*wM*oE*effLabor;
-    });
-    const noi=egi-op-mt-(capexYr/12); const ncf=noi-mDebt; cum+=ncf;
-    const hasDebt = mDebt > 0;
-    const dscr = hasDebt ? noi/mDebt : 0;
-    m24.push({m, occ:gsf>0?wOcc/gsf:0, egi, op, mt, cx:capexYr/12, noi, debt:mDebt, ncf, cum, hasDebt, dscr});
-  }
-  const y1NOI=m24.slice(0,12).reduce((s,r)=>s+r.noi,0);
-  const y2NOI=m24.slice(12,24).reduce((s,r)=>s+r.noi,0);
-  const runoffC = 0.15+0.75*(S.imperviousPct/100);
-  const stormCFS = runoffC*S.designRainfallInHr*(S.lotAreaSF/43560);
-  const totalBldgGSF = bldg;
-  const footprint = totalBldgGSF > 0 && S.storiesAbove > 0 ? totalBldgGSF / S.storiesAbove : 0;
-  const belowGradeExcavationCY = (totalBldgGSF > 0 && Number(S.storiesBelow) > 0) ? (footprint * Number(S.storiesBelow) * 12 * 1.15) / 27 : 0;
-  const awardedBids = (S.bids || []).filter(b => b.awarded);
-  const awardedBidsTotal = awardedBids.reduce((sum, b) => sum + (Number(b.baseBid||0) + Number(b.alternates||0) + Number(b.exclusionsAdj||0)), 0);
-  const awardedTradesBudgetTotal = awardedBids.reduce((sum, b) => {
-    const t = DATA.trades.find(tr => tr.tradeCode === b.tradeCode);
-    const tBudget = t ? t.csiKeys.reduce((s, k) => s + (csi[k]||0), 0) : 0;
-    return sum + tBudget;
-  }, 0);
-  const awardedBidsVariance = awardedBidsTotal - awardedTradesBudgetTotal;
-  return {jur,effCci,effLabor,effTax,locLbl,loc,csi,slots,gsf,nsf,bldg,civil,occ,coolTons,peakKva,direct,hard,soft,srLoan,intRes,tdc,mDebt,capexYr,m24,y1NOI,y2NOI,stormCFS,belowGradeExcavationCY,awardedBidsTotal,awardedBidsVariance,basisMode,ownerRes};
+  const m24 = M.months24.map(function(r){
+    return {m:r.month, occ:r.blendedOccupancyPct, egi:r.effectiveGrossIncome, op:r.operatingExpenses, mt:r.maintenanceCost, cx:r.capExReserve, noi:r.netOperatingIncome, debt:r.debtService, ncf:r.netCashFlow, cum:r.cumulativeCashFlow, hasDebt:r.debtService>0, dscr:r.dscr};
+  });
+  return {
+    jur:M.jurisdiction, effCci:M.localContext.effectiveCci, effLabor:M.localContext.effectiveLabor,
+    effTax:M.localContext.effectiveTaxPct, locLbl:M.localContext.fullLocationLabel, loc:M.blendedLocationFactor,
+    csi:M.csiTotalsMap, slots:slots, gsf:M.totalGSF, nsf:M.totalNSF, bldg:M.totalBuildingGSF, civil:M.totalCivilSiteGSF,
+    occ:M.totalOccupants, coolTons:M.coolingTons, peakKva:M.peakElectricalKVA, direct:M.directTradeSubtotal,
+    hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, intRes:M.constructionInterestReserve,
+    tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
+    m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, stormCFS:M.peakStormwaterCFS,
+    belowGradeExcavationCY:M.belowGradeExcavationCY, awardedBidsTotal:M.awardedBidsTotal,
+    awardedBidsVariance:M.awardedBidsVariance, basisMode:M.markupBasisMode, ownerRes:M.ownerReserve
+  };
 }
 function render(){
   const M = calc();
@@ -317,7 +255,7 @@ function render(){
   } else if(activeTab==='projection'){
     v.innerHTML = \`<div class="panel"><div class="panel-h"><span>2-Year (24-Month) Operations, Maintenance &amp; Financial Projection</span><span>2-Yr NOI: \${fmtF(M.y1NOI+M.y2NOI)}</span></div>
     <div class="twrap"><table><thead><tr><th>Mo</th><th class="num">Occ %</th><th class="num">Effective Rev</th><th class="num">OpEx</th><th class="num">Maintenance</th><th class="num">CapEx Res</th><th class="num">NOI</th><th class="num">Debt Svc</th><th class="num">Net Cash Flow</th><th class="num">DSCR</th></tr></thead><tbody>
-    \${M.m24.map(r=>\`<tr><td>M\${r.m}</td><td class="num">\${r.occ.toFixed(1)}%</td><td class="num">\${fmtF(r.egi)}</td><td class="num">\${fmtF(r.op)}</td><td class="num">\${fmtF(r.mt)}</td><td class="num">\${fmtF(r.cx)}</td><td class="num"><b>\${fmtF(r.noi)}</b></td><td class="num">\${fmtF(r.debt)}</td><td class="num">\${fmtF(r.ncf)}</td><td class="num">\${r.hasDebt?r.dscr.toFixed(2)+'x':'N/A (No Debt)'}</td></tr>\`).join('')}
+    \${M.m24.map(r=>\`<tr><td>M\${r.m}</td><td class="num">\${r.occ.toFixed(1)}%</td><td class="num">\${fmtF(r.egi)}</td><td class="num">\${fmtF(r.op)}</td><td class="num">\${fmtF(r.mt)}</td><td class="num">\${fmtF(r.cx)}</td><td class="num"><b>\${fmtF(r.noi)}</b></td><td class="num">\${r.debt==null?'—':fmtF(r.debt)}</td><td class="num">\${r.ncf==null?'—':fmtF(r.ncf)}</td><td class="num">\${r.dscr==null?'—':(r.hasDebt?r.dscr.toFixed(2)+'x':'N/A (No Debt)')}</td></tr>\`).join('')}
     </tbody></table></div></div>\`;
   } else if(activeTab==='compliance'){
     const stateStds = DATA.compliance.filter(c=>!c.stateScope || c.stateScope.includes(S.stateCode));
@@ -364,6 +302,8 @@ render();
 </script>
 </body>
 </html>`;
+  return html.replace('/*__MERIDIAN_ENGINE__*/', getEngineIife().replace(/<\/script/gi, '<\\/script'));
+
 }
 
 function escapeHtml(input: string): string {

@@ -3,12 +3,31 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {getEngineIife} from './src/engine/engineIife';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        // Issues/Problems Found: The browser bundle cannot call esbuild when the user downloads the offline calculator.
+        // Fix/Solution Applied: Prebuild the live calculator into a string and inject that string into the export module. (Batboy_Supreme)
+        name: 'meridian-engine-iife',
+        enforce: 'pre',
+        resolveId(source, importer) {
+          if (!importer || !importer.includes('standaloneExporter')) return null;
+          if (source === './engineIife' || source === './engineIife.ts') {
+            return '\0meridian-engine-iife';
+          }
+          return null;
+        },
+        load(id) {
+          if (id !== '\0meridian-engine-iife') return null;
+          const code = getEngineIife();
+          return `export function getEngineIife(){return ${JSON.stringify(code)};}`;
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

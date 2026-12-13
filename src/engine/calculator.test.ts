@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
   ARCHETYPE_LIST,
   ARCHETYPES_BY_SECTOR,
@@ -782,4 +783,36 @@ test('Louisiana state sales tax is the post-2025 5% rate', () => {
   const model = calculateProjectModel(state);
   assert.equal(model.localContext.effectiveTaxPct, 5);
   assert.ok(model.stateSalesTaxAllowance > 0);
+});
+
+test('standalone export uses the live calculator and cent-rounded lines tie to totals', () => {
+  const state = createInitialProjectState();
+  const model = calculateProjectModel(state);
+  const html = generateStandaloneHtml(state);
+  assert.ok(html.includes('MeridianEngine.calculateProjectModel'));
+  assert.equal(html.includes('direct*0.48'), false);
+
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+  const el = () => ({ innerHTML: '', value: '', dataset: {}, set onclick(_v: unknown) {} });
+  const ctx: Record<string, unknown> = {
+    document: {
+      getElementById: () => el(),
+      documentElement: { dataset: { theme: 'dark' } },
+      createElement: () => ({ click() {} }),
+    },
+    window: { print() {} },
+    URL: { createObjectURL() { return ''; } },
+    Blob: class {},
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(script + '\n;globalThis.__M=calc();', ctx);
+  const exported = (ctx as { __M: Record<string, number> }).__M;
+  assert.equal(exported.tdc, model.totalDevelopmentCost);
+  assert.equal(exported.hard, model.totalHardCost);
+  assert.equal(exported.soft, model.totalSoftCost);
+  assert.equal(exported.direct, model.directTradeSubtotal);
+  assert.equal(exported.intRes, model.constructionInterestReserve);
+  assert.equal(exported.srLoan, model.seniorDebtAmount);
+  assert.equal(exported.y2NOI, model.year2Summary.noi);
 });
