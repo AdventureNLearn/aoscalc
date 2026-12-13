@@ -31,12 +31,22 @@ export interface ArchetypeCsiDriver {
   sharePct: number;
 }
 
+const archetypeWeightCache = new Map<string, { total: number }>();
+
+function archetypeWeightTotal(archetype: FacilityArchetype): number {
+  const cached = archetypeWeightCache.get(archetype.key);
+  if (cached) return cached.total;
+  const { d01: _ignored, ...filteredWeights } = archetype.weights;
+  const total = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+  archetypeWeightCache.set(archetype.key, { total });
+  return total;
+}
+
 export function getTopCsiDriversForArchetype(
   archetype: FacilityArchetype,
   limit = 4
 ): ArchetypeCsiDriver[] {
-  const { d01: _ignored, ...filteredWeights } = archetype.weights;
-  const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+  const weightTotal = archetypeWeightTotal(archetype);
   return CSI_DIVISIONS_META.filter((div) => div.key !== 'd01')
     .map((div) => ({
       key: div.key,
@@ -337,8 +347,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       // Distribute across CSI divisions 02-40 using archetype weights (excluding d01 General Conditions
       // because Division 01 General Conditions is intentionally excluded from directTradeSubtotal
       // as it is computed once via gcConditions = directTradeSubtotal * (gcConditionsPct / 100))
-      const { d01: _ignored, ...filteredWeights } = archetype.weights;
-      const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+      // Issues/Problems Found: Each active use recomputed the same archetype weight total.
+      // Fix/Solution Applied: Cache the Division 02–40 weight total per archetype. The shares are unchanged. (Batboy_Supreme)
+      const weightTotal = archetypeWeightTotal(archetype);
       CSI_DIVISIONS_META.forEach((div) => {
         if (div.key === 'd01') {
           csiTotalsMap.d01 = 0;
