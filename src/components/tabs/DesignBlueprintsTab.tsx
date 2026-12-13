@@ -335,6 +335,9 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
                 </dt>
                 <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {model.adaParkingTotal} Stalls ({model.adaVanSpaces} Van Accessible @ 132&quot;)
+                  <span className="block text-[11px] font-normal text-slate-500">
+                    Counted per use with ADA Table 208.2. Sections 208.2.1 and 208.2.2 may require more spaces for qualifying hospital outpatient or mobility-rehab facilities and are not modeled.
+                  </span>
                 </dd>
               </div>
               <div className="flex justify-between">

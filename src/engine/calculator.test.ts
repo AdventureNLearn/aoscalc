@@ -17,7 +17,7 @@ import {
   US_COMPLIANCE_LIBRARY,
 } from '../data/complianceLibrary';
 import { JURISDICTION_LIST, US_JURISDICTIONS } from '../data/jurisdictions';
-import { calculateProjectModel, formatArea, formatCurrencyCompact, roundCents, sumMoney } from './calculator';
+import { adaAccessibleSpaces, calculateProjectModel, formatArea, formatCurrencyCompact, roundCents, sumMoney } from './calculator';
 import {
   compareJurisdictions,
   filterComplianceStandards,
@@ -986,4 +986,43 @@ test('entered contingency percentages are used in every phase', () => {
   const turnover = calculateProjectModel({ ...base, currentPhase: '09_Turnover_And_24Month_Operations' });
   assert.equal(documents.designContingency, early.designContingency);
   assert.equal(turnover.totalHardCost, early.totalHardCost);
+});
+
+test('accessible parking follows ADA 2010 Table 208.2 for each facility', () => {
+  assert.deepEqual(adaAccessibleSpaces(0), { accessible: 0, van: 0 });
+  assert.deepEqual(adaAccessibleSpaces(1), { accessible: 1, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(25), { accessible: 1, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(26), { accessible: 2, van: 1 });
+  assert.deepEqual(adaAccessibleSpaces(500), { accessible: 9, van: 2 });
+  assert.deepEqual(adaAccessibleSpaces(501), { accessible: 11, van: 2 });
+  assert.deepEqual(adaAccessibleSpaces(1000), { accessible: 20, van: 4 });
+  assert.deepEqual(adaAccessibleSpaces(1001), { accessible: 21, van: 4 });
+  assert.deepEqual(adaAccessibleSpaces(3075), { accessible: 41, van: 7 });
+  const hospital = createBlankProjectState('TX');
+  hospital.useTypes[0] = { ...hospital.useTypes[0], active: true, type: 'Healthcare_Hospital', gsf: 500000 };
+  const hospitalModel = calculateProjectModel(hospital);
+  const hospitalStalls = Math.ceil((500000 / 1000) * 2.8);
+  assert.equal(hospitalModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  assert.notEqual(hospitalModel.adaParkingTotal, Math.ceil(hospitalStalls * 0.1));
+  const rehab = createBlankProjectState('TX');
+  rehab.useTypes[0] = { ...rehab.useTypes[0], active: true, type: 'Behavioral_Rehab_Center', gsf: 500000 };
+  const rehabModel = calculateProjectModel(rehab);
+  assert.equal(rehabModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  const clinic = createBlankProjectState('TX');
+  clinic.useTypes[0] = { ...clinic.useTypes[0], active: true, type: 'Medical_Office_ASC', gsf: 500000 };
+  const clinicModel = calculateProjectModel(clinic);
+  assert.equal(clinicModel.adaParkingTotal, adaAccessibleSpaces(hospitalStalls).accessible);
+  const model = calculateProjectModel(createInitialProjectState());
+  let accessible = 0;
+  let van = 0;
+  for (const slot of model.activeSlots) {
+    if (slot.archetype.isCivilInfrastructure) continue;
+    const stalls = Math.ceil((slot.gsf / 1000) * 2.8);
+    const ada = adaAccessibleSpaces(stalls);
+    accessible += ada.accessible;
+    van += ada.van;
+  }
+  assert.equal(model.adaParkingTotal, accessible);
+  assert.equal(model.adaVanSpaces, van);
+  assert.ok(model.adaParkingTotal < 123);
 });

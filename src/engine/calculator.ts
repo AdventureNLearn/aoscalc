@@ -811,10 +811,17 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const minExitsRequired =
     totalOccupants > 1000 ? 4 : totalOccupants > 500 ? 3 : totalOccupants > 0 ? 2 : 0;
 
-  const estParkingStalls = Math.ceil((totalBuildingGSF / 1000) * 2.8);
-  const adaParkingTotal =
-    estParkingStalls > 0 ? Math.max(1, Math.ceil(estParkingStalls * 0.04)) : 0;
-  const adaVanSpaces = adaParkingTotal > 0 ? Math.max(1, Math.ceil(adaParkingTotal / 6)) : 0;
+  // Issues/Problems Found: Accessible parking was a flat 4% of all stalls, which does not match ADA 2010 Table 208.2 and was not counted per facility.
+  // Fix/Solution Applied: Estimate stalls for each building use, apply Table 208.2 to that facility, and add one van space for every six accessible spaces. (Batboy_Supreme)
+  let adaParkingTotal = 0;
+  let adaVanSpaces = 0;
+  for (const slot of activeSlots) {
+    if (slot.archetype.isCivilInfrastructure) continue;
+    const stalls = slot.gsf > 0 ? Math.ceil((slot.gsf / 1000) * 2.8) : 0;
+    const ada = adaAccessibleSpaces(stalls);
+    adaParkingTotal += ada.accessible;
+    adaVanSpaces += ada.van;
+  }
 
   // Issues/Problems Found: A non-numeric site area made stormwater flow NaN.
   // Fix/Solution Applied: Treat a non-numeric lot area as zero before the runoff math. (Batboy_Supreme)
@@ -1263,6 +1270,24 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     complianceScorePct,
     belowGradeExcavationCY,
   };
+}
+
+export function adaAccessibleSpaces(stalls: number): { accessible: number; van: number } {
+  const count = Math.max(0, Math.floor(Number(stalls) || 0));
+  if (count <= 0) return { accessible: 0, van: 0 };
+  let accessible: number;
+  if (count <= 25) accessible = 1;
+  else if (count <= 50) accessible = 2;
+  else if (count <= 75) accessible = 3;
+  else if (count <= 100) accessible = 4;
+  else if (count <= 150) accessible = 5;
+  else if (count <= 200) accessible = 6;
+  else if (count <= 300) accessible = 7;
+  else if (count <= 400) accessible = 8;
+  else if (count <= 500) accessible = 9;
+  else if (count <= 1000) accessible = Math.ceil(count * 0.02);
+  else accessible = 20 + Math.ceil((count - 1000) / 100);
+  return { accessible, van: Math.ceil(accessible / 6) };
 }
 
 export function toCents(n: number): number {
