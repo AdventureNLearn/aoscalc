@@ -1,4 +1,5 @@
 import React from 'react';
+import { NumericField } from '../NumericField';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
@@ -180,25 +181,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
           </div>
-          <div>
-            <label
-              htmlFor="fin-mezz-rate"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Mezzanine Rate (%)
-            </label>
-            <input
-              id="fin-mezz-rate"
-              type="number"
-              step={0.1}
-              min={0}
-              value={state.mezzRatePct}
-              onChange={(e) =>
-                onUpdateState('mezzRatePct', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
+          <NumericField
+            id="fin-mezz-rate"
+            label="Mezzanine Rate (%)"
+            value={state.mezzRatePct}
+            min={0}
+            max={30}
+            step={0.1}
+            externalError={model.fieldErrors.mezzRatePct}
+            onCommit={(next) => onUpdateState('mezzRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <div>
             <label
               htmlFor="fin-months"
@@ -256,25 +249,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
           </div>
-          <div>
-            <label
-              htmlFor="fin-cap"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Exit Valuation Cap Rate (%)
-            </label>
-            <input
-              id="fin-cap"
-              type="number"
-              step={0.1}
-              min={0}
-              value={state.exitCapRatePct}
-              onChange={(e) =>
-                onUpdateState('exitCapRatePct', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
+          <NumericField
+            id="fin-cap"
+            label="Exit Valuation Cap Rate (%)"
+            value={state.exitCapRatePct}
+            exclusiveMin={0}
+            max={15}
+            step={0.1}
+            externalError={model.fieldErrors.exitCapRatePct}
+            onCommit={(next) => onUpdateState('exitCapRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <div>
             <label
               htmlFor="fin-sale-cost"

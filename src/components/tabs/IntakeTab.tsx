@@ -138,9 +138,16 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
     [searchFilteredArchetypes, sectorFilter]
   );
 
-  const inspectedSlot = state.useTypes[inspectedSlotIdx] || state.useTypes[0];
-  const inspectedArch =
-    FACILITY_ARCHETYPES[inspectedSlot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+  // Issues/Problems Found: An empty use-type list crashed the program screen when it read the inspected slot.
+  // Fix/Solution Applied: Leave the inspected slot unset when there are no use types. (Batboy_Supreme)
+  const inspectedSlot = state.useTypes[inspectedSlotIdx] ?? state.useTypes[0];
+  // Issues/Problems Found: An unknown use type on the program screen was shown as a commercial office.
+  // Fix/Solution Applied: Show the unknown type as an error and do not substitute an office archetype. (Batboy_Supreme)
+  const inspectedArch = inspectedSlot
+    ? (FACILITY_ARCHETYPES[inspectedSlot.type] as
+        | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+        | undefined)
+    : undefined;
   const inspectedSector = inspectedArch ? sectorMetaMap.get(inspectedArch.sector) : undefined;
   const inspectedTopDrivers = useMemo(
     () => (inspectedArch ? getTopCsiDriversForArchetype(inspectedArch, 4) : []),
@@ -688,8 +695,19 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {state.useTypes.map((slot, idx) => {
-                    const arch =
-                      FACILITY_ARCHETYPES[slot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+                    const arch = FACILITY_ARCHETYPES[slot.type] as
+                      | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+                      | undefined;
+                    if (!arch) {
+                      return (
+                        <tr key={slot.id}>
+                          <td className="py-2.5 pr-1 font-mono font-semibold">#{slot.id}</td>
+                          <td colSpan={13} role="alert" className="py-2.5 px-2 text-red-700 dark:text-red-300">
+                            Unknown use type "{slot.type}" was not calculated.
+                          </td>
+                        </tr>
+                      );
+                    }
                     const sec = sectorMetaMap.get(arch.sector);
                     const baseCost =
                       slot.customCostSF > 0 ? slot.customCostSF : arch.baseCostSF;
@@ -1233,11 +1251,12 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     Auto — Next Open (Slot #{nextTargetIdx + 1})
                   </option>
                   {state.useTypes.map((s, i) => {
-                    const a =
-                      FACILITY_ARCHETYPES[s.type] || FACILITY_ARCHETYPES.Commercial_Office;
+                    const a = FACILITY_ARCHETYPES[s.type] as
+                      | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+                      | undefined;
                     return (
                       <option key={s.id} value={i}>
-                        Slot #{s.id} ({s.active && s.gsf > 0 ? `${a.shortCode} · ${s.gsf.toLocaleString()} SF` : 'Open'})
+                        Slot #{s.id} ({!a ? `Unknown type ${s.type}` : s.active && s.gsf > 0 ? `${a.shortCode} · ${s.gsf.toLocaleString()} SF` : 'Open'})
                       </option>
                     );
                   })}

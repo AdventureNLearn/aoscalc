@@ -37,7 +37,6 @@ import { GuidedWalkthroughModal } from './components/modals/GuidedWalkthroughMod
 import {
   createBlankProjectState,
   createInitialProjectState,
-  FACILITY_ARCHETYPES,
   ROLES_DIRECTORY,
   SCENARIO_PRESETS,
 } from './data/archetypes';
@@ -160,8 +159,10 @@ function normalizeHydratedProjectState(raw: Partial<ProjectState>): ProjectState
     merged.useTypes = base.useTypes.map((fallbackSlot, idx) => {
       const incoming = raw.useTypes?.[idx];
       if (!incoming) return fallbackSlot;
+      // Issues/Problems Found: An imported use type that was not in the library was replaced, so the file looked like a valid office or the slot default.
+      // Fix/Solution Applied: Keep the imported type string and let the calculator report it as an unknown use type. (Batboy_Supreme)
       const validType =
-        incoming.type && FACILITY_ARCHETYPES[incoming.type]
+        typeof incoming.type === 'string' && incoming.type
           ? incoming.type
           : fallbackSlot.type;
       return {

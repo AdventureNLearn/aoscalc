@@ -93,6 +93,25 @@ test('a blocked project shows a dash for the trade crew rate', () => {
   assert.match(openHtml, /\$\d/);
 });
 
+test('an empty use-type list does not crash the program screen', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes = [];
+  const model = calculateProjectModel(state);
+  const html = renderToStaticMarkup(
+    React.createElement(IntakeTab, {
+      state,
+      model,
+      onUpdateState: () => {},
+      onUpdateSlot: () => {},
+      onApplyLocalPreset: () => {},
+      onClearLocalJurisdiction: () => {},
+      onClearSlots: () => {},
+      onClearAll: () => {},
+    })
+  );
+  assert.match(html, /No use types are on this project/);
+});
+
 test('blocked screens and the export show no currency on any tab', () => {
   const { state, model } = blockedOffice();
   const noop = () => {};

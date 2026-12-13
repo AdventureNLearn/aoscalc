@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import React from 'react';
+import { NumericField } from '../NumericField';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
@@ -123,25 +124,18 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
           ].map((item) => {
             const k = item.key as keyof ProjectState;
             return (
-              <div key={item.key}>
-                <label
-                  htmlFor={`est-${item.key}`}
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 truncate"
-                >
-                  {item.label}
-                </label>
-                <input
-                  id={`est-${item.key}`}
-                  type="number"
-                  step={0.25}
-                  min={0}
-                  value={Number(state[k])}
-                  onChange={(e) =>
-                    onUpdateState(k, Math.max(0, Number(e.target.value) || 0) as never)
-                  }
-                  className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-                />
-              </div>
+              <NumericField
+                key={item.key}
+                id={`est-${item.key}`}
+                label={item.label}
+                value={Number(state[k])}
+                min={0}
+                max={item.max}
+                step={0.25}
+                externalError={model.fieldErrors[item.key]}
+                onCommit={(next) => onUpdateState(k, next as never)}
+                className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+              />
             );
           })}
         </div>
