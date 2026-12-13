@@ -19,19 +19,20 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ComplianceTab } from './components/tabs/ComplianceTab';
-import { ConstructionCloseoutTab } from './components/tabs/ConstructionCloseoutTab';
-import { DashboardTab } from './components/tabs/DashboardTab';
-import { DesignBlueprintsTab } from './components/tabs/DesignBlueprintsTab';
-import { EngineeringTab } from './components/tabs/EngineeringTab';
-import { EstimatingTab } from './components/tabs/EstimatingTab';
-import { FinancingTab } from './components/tabs/FinancingTab';
-import { IntakeTab } from './components/tabs/IntakeTab';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { LandingTab } from './components/tabs/LandingTab';
-import { ProjectionTab } from './components/tabs/ProjectionTab';
-import { TradesTab } from './components/tabs/TradesTab';
 import { DscrWarning } from './components/DscrWarning';
+
+const DashboardTab = React.lazy(() => import('./components/tabs/DashboardTab').then((m) => ({ default: m.DashboardTab })));
+const IntakeTab = React.lazy(() => import('./components/tabs/IntakeTab').then((m) => ({ default: m.IntakeTab })));
+const DesignBlueprintsTab = React.lazy(() => import('./components/tabs/DesignBlueprintsTab').then((m) => ({ default: m.DesignBlueprintsTab })));
+const EngineeringTab = React.lazy(() => import('./components/tabs/EngineeringTab').then((m) => ({ default: m.EngineeringTab })));
+const EstimatingTab = React.lazy(() => import('./components/tabs/EstimatingTab').then((m) => ({ default: m.EstimatingTab })));
+const TradesTab = React.lazy(() => import('./components/tabs/TradesTab').then((m) => ({ default: m.TradesTab })));
+const FinancingTab = React.lazy(() => import('./components/tabs/FinancingTab').then((m) => ({ default: m.FinancingTab })));
+const ConstructionCloseoutTab = React.lazy(() => import('./components/tabs/ConstructionCloseoutTab').then((m) => ({ default: m.ConstructionCloseoutTab })));
+const ProjectionTab = React.lazy(() => import('./components/tabs/ProjectionTab').then((m) => ({ default: m.ProjectionTab })));
+const ComplianceTab = React.lazy(() => import('./components/tabs/ComplianceTab').then((m) => ({ default: m.ComplianceTab })));
 import { HowToModal } from './components/modals/HowToModal';
 import { GuidedWalkthroughModal } from './components/modals/GuidedWalkthroughModal';
 import {
@@ -49,14 +50,6 @@ import {
   clampLocalTaxAdd,
   sanitizeLocationText,
 } from './engine/localAhj';
-import {
-  calculateProjectModel,
-  formatArea,
-  formatCurrencyCompact,
-  formatCurrencyFull,
-  gatedAmount,
-} from './engine/calculator';
-import { generateStandaloneHtml } from './engine/standaloneExporter';
 import { ProjectState, RoleId, TabId, UseTypeSlot } from './types/project';
 
 const STORAGE_KEY = 'MERIDIAN_AEECDFM_STATE_V1';
@@ -231,7 +224,31 @@ export default function App() {
     }
   }, [isDark]);
 
-  const model = useMemo(() => calculateProjectModel(projectState), [projectState]);
+  // Issues/Problems Found: Every keystroke recalculated the whole project immediately, and the first screen downloaded every tab and the calculator.
+  // Fix/Solution Applied: Debounce recalculation by 150ms, and load the calculator and each tab only when that screen is opened. (Batboy_Supreme)
+  const [calcState, setCalcState] = useState(projectState);
+  const [engine, setEngine] = useState<typeof import('./engine/calculator') | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCalcState(projectState), 150);
+    return () => window.clearTimeout(timer);
+  }, [projectState]);
+
+  useEffect(() => {
+    if (activeTab === 'landing') return;
+    let cancel = false;
+    import('./engine/calculator').then((mod) => {
+      if (!cancel) setEngine(mod);
+    });
+    return () => {
+      cancel = true;
+    };
+  }, [activeTab]);
+
+  const model = useMemo(
+    () => (engine && activeTab !== 'landing' ? engine.calculateProjectModel(calcState) : null),
+    [engine, calcState, activeTab]
+  );
 
   const showNotice = (msg: string) => {
     setStatusNotice(msg);
@@ -316,6 +333,7 @@ export default function App() {
   };
 
   const handleExportStandaloneHtml = () => {
+    void import('./engine/standaloneExporter').then(({ generateStandaloneHtml }) => {
     const html = generateStandaloneHtml(projectState);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -328,6 +346,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     showNotice('Downloaded standalone offline HTML calculator.');
+    });
   };
 
   const handleSaveJson = () => {
@@ -504,6 +523,8 @@ export default function App() {
           onStartWalkthrough={() => setShowWalkthroughModal(true)}
           onLaunchTool={(t) => navigateToTab(t || 'dashboard')}
         />
+      ) : !model || !engine ? (
+        <div className="flex-1 flex items-center justify-center text-sm text-slate-500">Calculating project…</div>
       ) : (
         <div className="flex-1 flex overflow-hidden">
         {/* Desktop Sidebar */}
@@ -718,7 +739,7 @@ export default function App() {
                   Total Program Area
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums mt-0.5 truncate">
-                  {formatArea(model.totalGSF, projectState.measurementSystem)}
+                  {engine.formatArea(model.totalGSF, projectState.measurementSystem)}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   {model.activeSlots.length} Active Use Type(s)
@@ -730,10 +751,10 @@ export default function App() {
                   Hard Construction
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums mt-0.5 truncate">
-                  {gatedAmount(model.calculationBlocked, model.blockingErrors, model.totalHardCost, formatCurrencyCompact)}
+                  {engine.gatedAmount(model.calculationBlocked, model.blockingErrors, model.totalHardCost, engine.formatCurrencyCompact)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {model.calculationBlocked ? '—' : `${formatCurrencyFull(hardPerSF)} / SF`}
+                  {model.calculationBlocked ? '—' : `${engine.formatCurrencyFull(hardPerSF)} / SF`}
                 </div>
               </div>
 
@@ -744,10 +765,10 @@ export default function App() {
                 <div className="text-base font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400 mt-0.5 truncate">
                   {model.calculationBlocked
                     ? model.blockingErrors[0]
-                    : formatCurrencyCompact(model.totalDevelopmentCost)}
+                    : engine.formatCurrencyCompact(model.totalDevelopmentCost)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {model.calculationBlocked ? '—' : `${formatCurrencyFull(costPerSF)} / SF All-In`}
+                  {model.calculationBlocked ? '—' : `${engine.formatCurrencyFull(costPerSF)} / SF All-In`}
                 </div>
               </div>
 
@@ -756,12 +777,12 @@ export default function App() {
                   Year-2 Stabilized NOI
                 </div>
                 <div className="text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
-                  {gatedAmount(model.calculationBlocked, model.blockingErrors, model.year2Summary.noi, formatCurrencyCompact)}
+                  {engine.gatedAmount(model.calculationBlocked, model.blockingErrors, model.year2Summary.noi, engine.formatCurrencyCompact)}
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   {model.calculationBlocked
                     ? '—'
-                    : `Yr-1 ${formatCurrencyCompact(model.year1Summary.noi)} · ${model.stabilizedYieldOnCostPct.toFixed(1)}% YoC`}
+                    : `Yr-1 ${engine.formatCurrencyCompact(model.year1Summary.noi)} · ${model.stabilizedYieldOnCostPct.toFixed(1)}% YoC`}
                 </div>
               </div>
 
@@ -794,6 +815,7 @@ export default function App() {
             )}
 
             {/* Active Module View */}
+            <Suspense fallback={<div className="text-sm text-slate-500">Loading module…</div>}>
             <div>
               {activeTab === 'dashboard' && (
                 <DashboardTab
@@ -874,6 +896,7 @@ export default function App() {
                 />
               )}
             </div>
+            </Suspense>
           </main>
         </div>
       </div>
