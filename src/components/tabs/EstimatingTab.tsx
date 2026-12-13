@@ -136,6 +136,11 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                   </td>
                   <td className="py-2 px-2 text-slate-800 dark:text-slate-200 min-w-[230px]">
                     {d.name}
+                    {d.key === 'd01' && (
+                      <span className="ml-2 inline-block px-1.5 py-0.5 text-[10px] font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded border border-amber-200 dark:border-amber-800">
+                        Included in GC Conditions below
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 px-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                     {d.primaryTrade}
@@ -211,7 +216,10 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
-                {state.stateCode} Material Sales Tax Allowance ({model.jurisdiction.tax}%)
+                {state.stateCode} Material Sales Tax Allowance ({model.jurisdiction.tax}%){' '}
+                <span className="text-[11px] font-normal text-slate-500">
+                  {state.fundingMode === 'PUBLIC_BOND' ? '(Exempt — Public Bond)' : '(Weighted Trade Material Basis)'}
+                </span>
               </dt>
               <dd className="font-mono tabular-nums">
                 {formatCurrencyFull(model.stateSalesTaxAllowance)}
@@ -307,6 +315,10 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             </div>
           </dl>
         </section>
+      </div>
+
+      <div className="text-center py-3 text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-800">
+        Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.
       </div>
     </div>
   );

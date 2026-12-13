@@ -20,6 +20,12 @@ export const EngineeringTab: React.FC<EngineeringTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {model.totalBuildingGSF === 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg p-3 text-xs text-amber-800 dark:text-amber-200">
+          <strong>Civil / Site-Only Scope:</strong> Building height, fire flow, and elevator metrics are zeroed as this program consists entirely of civil infrastructure and site improvements.
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 1. Structural & Heavy Civil / Bridge / Geotechnical */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
@@ -61,6 +67,16 @@ export const EngineeringTab: React.FC<EngineeringTabProps> = ({
                 {Math.round(model.concreteVolumeCY).toLocaleString()} CY
               </dd>
             </div>
+            {model.belowGradeExcavationCY > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-slate-600 dark:text-slate-400">
+                  Below-Grade Excavation & Shoring Allowance
+                </dt>
+                <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                  {Math.round(model.belowGradeExcavationCY).toLocaleString()} CY
+                </dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Reinforcing Steel / Rebar Estimate

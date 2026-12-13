@@ -227,7 +227,18 @@ function calc(){
   const y2NOI=m24.slice(12,24).reduce((s,r)=>s+r.noi,0);
   const runoffC = 0.15+0.75*(S.imperviousPct/100);
   const stormCFS = runoffC*S.designRainfallInHr*(S.lotAreaSF/43560);
-  return {jur,effCci,effLabor,effTax,locLbl,loc,csi,slots,gsf,nsf,bldg,civil,occ,coolTons,peakKva,direct,hard,soft,srLoan,intRes,tdc,mDebt,capexYr,m24,y1NOI,y2NOI,stormCFS};
+  const totalBldgGSF = bldg;
+  const footprint = totalBldgGSF > 0 && S.storiesAbove > 0 ? totalBldgGSF / S.storiesAbove : 0;
+  const belowGradeExcavationCY = (totalBldgGSF > 0 && Number(S.storiesBelow) > 0) ? (footprint * Number(S.storiesBelow) * 12 * 1.15) / 27 : 0;
+  const awardedBids = (S.bids || []).filter(b => b.awarded);
+  const awardedBidsTotal = awardedBids.reduce((sum, b) => sum + (Number(b.baseBid||0) + Number(b.alternates||0) + Number(b.exclusionsAdj||0)), 0);
+  const awardedTradesBudgetTotal = awardedBids.reduce((sum, b) => {
+    const t = DATA.trades.find(tr => tr.tradeCode === b.tradeCode);
+    const tBudget = t ? t.csiKeys.reduce((s, k) => s + (csi[k]||0), 0) : 0;
+    return sum + tBudget;
+  }, 0);
+  const awardedBidsVariance = awardedBidsTotal - awardedTradesBudgetTotal;
+  return {jur,effCci,effLabor,effTax,locLbl,loc,csi,slots,gsf,nsf,bldg,civil,occ,coolTons,peakKva,direct,hard,soft,srLoan,intRes,tdc,mDebt,capexYr,m24,y1NOI,y2NOI,stormCFS,belowGradeExcavationCY,awardedBidsTotal,awardedBidsVariance};
 }
 function render(){
   const M = calc();
@@ -257,7 +268,13 @@ function render(){
       <tr><td>Total Development Cost</td><td class="num"><b>\${fmtF(M.tdc)}</b></td></tr>
       <tr><td>Year 2 Stabilized NOI</td><td class="num"><b>\${fmtF(M.y2NOI)}</b></td></tr>
       <tr><td>Yield on Cost</td><td class="num">\${(M.tdc>0?(M.y2NOI/M.tdc)*100:0).toFixed(2)}%</td></tr>
-    </tbody></table></div></div></div>\`;
+      \${M.awardedBidsTotal>0?\`<tr><td>Awarded Buyout Variance</td><td class="num" style="color:\${M.awardedBidsVariance<=0?'var(--ok)':'var(--warn)'}">\${M.awardedBidsVariance>0?'+':''}\${fmtF(M.awardedBidsVariance)}</td></tr>\`:''}
+    </tbody></table></div></div>
+    
+    <div style="margin-top:16px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;font-size:12px;color:var(--muted)">
+      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Division 01 General Conditions is carried once under GC Conditions. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
+      \${M.belowGradeExcavationCY>0?\`<br><b>Below-Grade Excavation:</b> \${fmtN(M.belowGradeExcavationCY)} CY.\`:''}
+    </div></div>\`
   } else if(activeTab==='intake'){
     const opts = sel => (DATA.sectors||[]).map(sec=>\`<optgroup label="\${esc(sec.name)}">\${Object.values(DATA.archetypes).filter(a=>a.sector===sec.id).map(a=>\`<option value="\${a.key}" \${a.key===sel?'selected':''}>[\${a.shortCode}] \${esc(a.label)}</option>\`).join('')}</optgroup>\`).join('');
     v.innerHTML = \`<div class="panel"><div class="panel-h">Project Identity, County / City (AHJ) &amp; Site Inputs</div>

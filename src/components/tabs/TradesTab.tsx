@@ -74,6 +74,35 @@ export const TradesTab: React.FC<TradesTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {model.awardedBidsTotal > 0 && (
+        <section className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-bold text-blue-900 dark:text-blue-200">
+              Awarded Buyout Summary & Budget Variance
+            </h3>
+            <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5">
+              Comparison between awarded subcontractor subcontracts and conceptual trade package estimates.
+            </p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Awarded Bids:</span>
+              <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrencyFull(model.awardedBidsTotal)}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Trades Budget:</span>
+              <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrencyFull(model.awardedTradesBudgetTotal)}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Buyout Variance:</span>
+              <span className={`font-bold ${model.awardedBidsVariance <= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {model.awardedBidsVariance > 0 ? '+' : ''}{formatCurrencyFull(model.awardedBidsVariance)}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* All 18 Specialized Trades Matrix */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
@@ -142,7 +171,15 @@ export const TradesTab: React.FC<TradesTabProps> = ({
                     {Math.round(t.estCrewHours).toLocaleString()}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                    {formatCurrencyFull(t.totalBudget)}
+                    <div>{formatCurrencyFull(t.totalBudget)}</div>
+                    {t.awardedBidAmount > 0 && (
+                      <div className="text-[10px] text-blue-600 dark:text-blue-400 font-normal">
+                        Award: {formatCurrencyFull(t.awardedBidAmount)}{' '}
+                        <span className={t.bidVariance <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                          ({t.bidVariance > 0 ? '+' : ''}{formatCurrencyFull(t.bidVariance)})
+                        </span>
+                      </div>
+                    )}
                   </td>
                   <td className="py-2 pl-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {t.warrantyYears} yr
