@@ -461,8 +461,11 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                 <th className="py-2 px-2 font-semibold text-right">Senior Debt Draw</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Principal</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Cap. Interest</th>
+                <th className="py-2 px-2 font-semibold text-right">Monthly Senior Interest</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Ending Balance</th>
+                <th className="py-2 px-2 font-semibold text-right">Mezz Principal</th>
                 <th className="py-2 px-2 font-semibold text-right">Mezz Cap. Interest</th>
+                <th className="py-2 px-2 font-semibold text-right">Monthly Mezz Interest</th>
                 <th className="py-2 px-2 font-semibold text-right">Mezz Ending Balance</th>
                 <th className="py-2 pl-2 font-semibold text-right">Monthly Interest</th>
               </tr>
@@ -492,11 +495,20 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
                     {money(row.cumulativeSeniorCapitalizedInterest)}
                   </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {money(row.monthlySeniorInterest)}
+                  </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium">
                     {money(row.cumulativeSeniorDebt)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {money(row.cumulativeMezzPrincipal)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
                     {money(row.cumulativeMezzCapitalizedInterest)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {money(row.monthlyMezzInterest)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium">
                     {money(row.cumulativeMezzDebt)}
