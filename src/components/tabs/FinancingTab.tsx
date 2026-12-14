@@ -390,6 +390,14 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dt className="text-slate-600 dark:text-slate-400">Sponsor Equity Used for Origination Fee</dt>
               <dd className="font-mono tabular-nums">{money(model.sponsorEquityUsedForOriginationFee)}</dd>
             </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine / Grant Used for Origination Fee</dt>
+              <dd className="font-mono tabular-nums">{money(model.mezzUsedForOriginationFee)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Senior Principal Used for Origination Fee</dt>
+              <dd className="font-mono tabular-nums">{money(model.seniorUsedForOriginationFee)}</dd>
+            </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
               <dt>Total Capital Commitments</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
@@ -446,7 +454,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
           </span>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-          EOM convention: interest accrues on each facility's opening balance, is capitalized at month-end, and new construction draws begin accruing the following month. Origination fees are a separate closing use funded from sponsor equity.
+          EOM convention: interest accrues on each facility's opening balance and is capitalized monthly; new construction draws begin accruing the following month. Origination fees are a separate closing use funded through the same equity → mezz/grant → senior waterfall; any debt-funded fee is outstanding before month one.
         </p>
 
         <div className="overflow-x-auto max-h-96">
