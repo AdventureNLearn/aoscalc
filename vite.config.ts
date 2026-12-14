@@ -7,6 +7,7 @@ import {getEngineIife} from './src/engine/engineIife';
 
 export default defineConfig(() => {
   return {
+    base: process.env.GITHUB_PAGES === 'true' ? '/aoscalc/' : '/',
     plugins: [
       react(),
       tailwindcss(),
