@@ -29,3 +29,22 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+  financing-golden-fixtures:
+    name: Financing golden fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Run financing golden fixtures
+        run: npx tsx --test src/engine/financing.fixtures.test.ts
