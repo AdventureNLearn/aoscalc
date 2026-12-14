@@ -1320,7 +1320,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       : hasDebtService
         ? year2Summary.noi / annualPermanentDebtService
         : 0;
-  const saleCostPct = Math.min(100, Math.max(0, Number(state.exitSaleCostPct) || 0));
+  // Legacy project payloads without this field retain the original 2% sale-cost assumption.
+  const saleCostRaw = state.exitSaleCostPct === undefined ? 2 : Number(state.exitSaleCostPct);
+  const saleCostPct = Math.min(100, Math.max(0, Number.isFinite(saleCostRaw) ? saleCostRaw : 2));
   // Issues/Problems Found: A 0% cap rate divided into nothing and the value was reported as $0.
   // Fix/Solution Applied: Leave the value unset and keep the cap-rate error when the rate is not greater than zero. Sale cost is still deducted when the rate is valid. (Batboy_Supreme)
   const capRate = Number(state.exitCapRatePct);
