@@ -316,7 +316,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
-                S-Curve Construction Interest Reserve ({model.effectiveSeniorRatePct.toFixed(2)}%)
+                Capitalized Construction Interest Reserve
               </dt>
               <dd className="font-mono tabular-nums">
                 {money(model.constructionInterestReserve)}
@@ -343,7 +343,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 {state.fundingMode === 'PUBLIC_BOND'
-                  ? 'Senior Municipal Revenue Bonds'
+                  ? 'Senior Municipal Bond Principal Commitment'
                   : 'Senior Principal Commitment'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
@@ -353,7 +353,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 {state.fundingMode === 'PUBLIC_BOND'
-                  ? 'Federal / State DOT & Infrastructure Grants'
+                  ? 'Federal / State DOT & Infrastructure Grant Commitment'
                   : 'Mezzanine Principal Commitment'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
@@ -383,7 +383,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dd className="font-mono tabular-nums font-semibold">{money(model.seniorEndingBalance)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-slate-600 dark:text-slate-400">Mezzanine Ending Balance</dt>
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine / Grant Ending Balance</dt>
               <dd className="font-mono tabular-nums font-semibold">{money(model.mezzEndingBalance)}</dd>
             </div>
             <div className="flex justify-between">
@@ -441,7 +441,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             Months)
           </h3>
           <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
-            Equity-First Waterfall · Total Carry:{' '}
+            Equity-First Waterfall · Capitalized Interest Total:{' '}
             {money(model.constructionInterestReserve)}
           </span>
         </div>
@@ -455,10 +455,10 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 sticky top-0 bg-white dark:bg-slate-900">
                 <th className="py-2 pr-3 font-semibold">Month</th>
                 <th className="py-2 px-2 font-semibold text-right">% Complete</th>
-                <th className="py-2 px-2 font-semibold text-right">Monthly Draw</th>
+                <th className="py-2 px-2 font-semibold text-right">Project Cost Draw</th>
                 <th className="py-2 px-2 font-semibold text-right">Equity Funded</th>
-                <th className="py-2 px-2 font-semibold text-right">Mezz / Grant</th>
-                <th className="py-2 px-2 font-semibold text-right">Senior Debt Draw</th>
+                <th className="py-2 px-2 font-semibold text-right">Mezz / Grant Draw</th>
+                <th className="py-2 px-2 font-semibold text-right">Senior Principal Draw</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Principal</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Cap. Interest</th>
                 <th className="py-2 px-2 font-semibold text-right">Monthly Senior Interest</th>
