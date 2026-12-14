@@ -1,0 +1,49 @@
+name: Data or model proposal
+description: Propose sourced data, a model correction, or a new calculation behavior.
+title: "[Proposal]: "
+body:
+  - type: markdown
+    attributes:
+      value: "Please include evidence and applicability details. Do not attach private project documents, proprietary rate sheets, personal information, or material you cannot redistribute."
+  - type: dropdown
+    id: category
+    attributes:
+      label: Proposal category
+      options:
+        - Regional cost or labor data
+        - Facility archetype or baseline
+        - Jurisdiction or AHJ profile
+        - Code or compliance reference
+        - Formula, financing, engineering, or compliance behavior
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Explain what should change and why.
+    validations:
+      required: true
+  - type: textarea
+    id: applicability
+    attributes:
+      label: Applicability and assumptions
+      description: Include geography, project type, units, effective period, and known limitations.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources and redistribution
+      description: Link the source material, provide publication/effective dates when available, and state its reuse or redistribution terms.
+      placeholder: "Source URL(s), dates, and license or reuse terms"
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Evidence or independent validation
+      description: For formulas, financing, engineering, or compliance, include an independent check or authoritative reference. Note any disagreement or uncertainty.
+    validations:
+      required: true

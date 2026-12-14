@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible problem in AOS Calc.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: "Please use synthetic or anonymized examples only. Do not include private project inputs, personal information, credentials, or proprietary rate sheets."
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen.
+      placeholder: A concise summary of the unexpected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Cost estimate or markup
+        - Financing or pro forma
+        - Engineering or civil sizing
+        - Compliance or AHJ
+        - UI or workflow
+        - Data or defaults
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Reproduction context
+      description: Include the sector/archetype, jurisdiction, and relevant inputs. Keep examples synthetic or anonymized.
+      placeholder: "Sector/archetype, state or AHJ, and relevant non-sensitive inputs"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that reliably reproduce the problem.
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual result
+      description: Include relevant output or an error message, with sensitive details removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: For calculation issues, show the expected math or a source if known.
+    validations:
+      required: true
