@@ -344,7 +344,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dt className="text-slate-600 dark:text-slate-400">
                 {state.fundingMode === 'PUBLIC_BOND'
                   ? 'Senior Municipal Revenue Bonds'
-                  : 'Senior Construction Debt'}
+                  : 'Senior Principal Commitment'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
                 {money(model.seniorDebtAmount)}
@@ -354,7 +354,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dt className="text-slate-600 dark:text-slate-400">
                 {state.fundingMode === 'PUBLIC_BOND'
                   ? 'Federal / State DOT & Infrastructure Grants'
-                  : 'Mezzanine Debt / Preferred Equity'}
+                  : 'Mezzanine Principal Commitment'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
                 {money(model.mezzOrGrantAmount)}
@@ -364,14 +364,34 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dt className="text-slate-600 dark:text-slate-400">
                 {state.fundingMode === 'PUBLIC_BOND'
                   ? 'Local Municipal Capital Contribution'
-                  : 'Sponsor / LP Common Equity'}
+                  : 'Sponsor Equity Commitment'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
                 {money(model.sponsorEquityAmount)}
               </dd>
             </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Senior Capitalized Interest</dt>
+              <dd className="font-mono tabular-nums">{money(model.seniorCapitalizedInterest)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine Capitalized Interest</dt>
+              <dd className="font-mono tabular-nums">{money(model.mezzCapitalizedInterest)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Senior Ending Loan Balance</dt>
+              <dd className="font-mono tabular-nums font-semibold">{money(model.seniorEndingBalance)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine Ending Balance</dt>
+              <dd className="font-mono tabular-nums font-semibold">{money(model.mezzEndingBalance)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Sponsor Equity Used for Origination Fee</dt>
+              <dd className="font-mono tabular-nums">{money(model.sponsorEquityUsedForOriginationFee)}</dd>
+            </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
-              <dt>Total Project Sources</dt>
+              <dt>Total Capital Commitments</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
                 {money(model.totalDevelopmentCost)}
               </dd>
@@ -417,7 +437,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
         <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            S-Curve Monthly Construction Draw & Interest Accrual Schedule ({model.drawSchedule.length}{' '}
+            S-Curve Monthly Construction Cost Draws & Capitalized Interest ({model.drawSchedule.length}{' '}
             Months)
           </h3>
           <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
@@ -426,7 +446,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
           </span>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-          Note: Construction interest is calculated as simple (non-compounding) monthly accrual on end-of-month cumulative debt balances.
+          EOM convention: interest accrues on each facility's opening balance, is capitalized at month-end, and new construction draws begin accruing the following month. Origination fees are a separate closing use funded from sponsor equity.
         </p>
 
         <div className="overflow-x-auto max-h-96">
@@ -439,7 +459,11 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                 <th className="py-2 px-2 font-semibold text-right">Equity Funded</th>
                 <th className="py-2 px-2 font-semibold text-right">Mezz / Grant</th>
                 <th className="py-2 px-2 font-semibold text-right">Senior Debt Draw</th>
-                <th className="py-2 px-2 font-semibold text-right">Cum. Senior Balance</th>
+                <th className="py-2 px-2 font-semibold text-right">Senior Principal</th>
+                <th className="py-2 px-2 font-semibold text-right">Senior Cap. Interest</th>
+                <th className="py-2 px-2 font-semibold text-right">Senior Ending Balance</th>
+                <th className="py-2 px-2 font-semibold text-right">Mezz Cap. Interest</th>
+                <th className="py-2 px-2 font-semibold text-right">Mezz Ending Balance</th>
                 <th className="py-2 pl-2 font-semibold text-right">Monthly Interest</th>
               </tr>
             </thead>
@@ -462,8 +486,20 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums">
                     {money(row.seniorDebtFunded)}
                   </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                    {money(row.cumulativeSeniorPrincipal)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {money(row.cumulativeSeniorCapitalizedInterest)}
+                  </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium">
                     {money(row.cumulativeSeniorDebt)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {money(row.cumulativeMezzCapitalizedInterest)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium">
+                    {money(row.cumulativeMezzDebt)}
                   </td>
                   <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
                     {money(row.monthlyInterest)}
