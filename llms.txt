@@ -39,7 +39,11 @@
    - `+ constructionInterestReserve + originationFees = totalDevelopmentCost`
 5. **Construction Financing (EOM / Capitalized Interest):**
    - Senior, mezzanine/grant, and sponsor equity amounts are principal/funding commitments sized as percentages of total development cost; capitalized interest is not included in those commitment amounts.
-   - The senior origination fee is a separate closing use funded at close through the same equity -> mezzanine/grant -> senior waterfall. Any debt-funded fee is part of the opening loan balance and accrues interest in construction month one.
+   - Financing closing-cost assumptions are explicit: senior origination fee rate and basis, mezzanine origination fee rate and basis, grant eligibility for mezzanine fees, and a separate public-bond issuance-cost rate.
+   - Backward compatibility: projects without the newer fields retain the legacy senior-commitment-only origination fee using `originationFeePct`; mezzanine fee and bond issuance cost default to 0%.
+   - Senior fee basis defaults to senior commitment only. Mezzanine fee basis defaults to mezzanine commitment only. Grant commitments are excluded from mezzanine lender fees unless the user explicitly enables that assumption.
+   - Public bond issuance costs are modeled as a distinct closing cost on the senior bond commitment, not as loan origination fees.
+   - All closing costs are separate closing uses funded at close through the existing equity -> mezzanine/grant -> senior waterfall. Any debt-funded portion is part of the opening balance and accrues interest in construction month one.
    - Monthly S-curve construction draws sum to `preFinanceCost`, not TDC. Each draw is allocated equity-first, then mezzanine/grant, then senior.
    - Interest is calculated on each facility's opening balance, capitalized at month-end, and new end-of-month principal draws begin accruing in the following month.
    - Capitalized interest increases ending loan balances beyond original principal commitments and is not a new cash draw or a second project-cost draw.

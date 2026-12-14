@@ -1366,3 +1366,86 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
 
 
 
+
+
+test('legacy financing projects preserve senior-only origination fee behavior by default', () => {
+  const state = createInitialProjectState();
+  const legacy = calculateProjectModel(state);
+  const explicit = calculateProjectModel({
+    ...state,
+    seniorOriginationFeePct: state.originationFeePct,
+    seniorOriginationFeeBasis: 'SENIOR_COMMITMENT',
+    mezzOriginationFeePct: 0,
+    mezzOriginationFeeBasis: 'MEZZ_COMMITMENT',
+    bondIssuanceCostPct: 0,
+  });
+  assert.equal(legacy.originationFees, explicit.originationFees);
+  assert.equal(legacy.seniorOriginationFee, legacy.originationFees);
+  assert.equal(legacy.mezzOriginationFee, 0);
+  assert.equal(legacy.bondIssuanceCosts, 0);
+  assert.equal(legacy.totalDevelopmentCost, explicit.totalDevelopmentCost);
+});
+
+test('private mezzanine origination fee is independently configurable and uses its selected commitment basis', () => {
+  const state = createInitialProjectState();
+  state.fundingMode = 'PRIVATE_LOAN';
+  state.seniorOriginationFeePct = 0;
+  state.mezzOriginationFeePct = 2;
+  state.mezzOriginationFeeBasis = 'MEZZ_COMMITMENT';
+  const model = calculateProjectModel(state);
+  assert.equal(model.seniorOriginationFee, 0);
+  assert.equal(model.mezzOriginationFee, roundCents(model.mezzOrGrantAmount * 0.02));
+  assert.equal(model.originationFees, model.mezzOriginationFee);
+});
+
+test('grant commitments do not incur mezzanine lender origination fees unless explicitly enabled', () => {
+  const state = createInitialProjectState();
+  state.fundingMode = 'PUBLIC_BOND';
+  state.seniorOriginationFeePct = 0;
+  state.mezzOriginationFeePct = 2;
+  state.mezzOriginationFeeAppliesToGrant = false;
+  const excluded = calculateProjectModel(state);
+  assert.equal(excluded.mezzOriginationFee, 0);
+
+  const included = calculateProjectModel({
+    ...state,
+    mezzOriginationFeeAppliesToGrant: true,
+  });
+  assert.equal(included.mezzOriginationFee, roundCents(included.mezzOrGrantAmount * 0.02));
+});
+
+test('bond issuance costs are separate from loan origination fees and only apply in public bond mode', () => {
+  const state = createInitialProjectState();
+  state.fundingMode = 'PUBLIC_BOND';
+  state.seniorOriginationFeePct = 0;
+  state.mezzOriginationFeePct = 0;
+  state.bondIssuanceCostPct = 1.25;
+  const bond = calculateProjectModel(state);
+  assert.equal(bond.seniorOriginationFee, 0);
+  assert.equal(bond.mezzOriginationFee, 0);
+  assert.equal(bond.bondIssuanceCosts, roundCents(bond.seniorDebtAmount * 0.0125));
+  assert.equal(bond.originationFees, bond.bondIssuanceCosts);
+
+  const privateLoan = calculateProjectModel({ ...state, fundingMode: 'PRIVATE_LOAN' });
+  assert.equal(privateLoan.bondIssuanceCosts, 0);
+});
+
+
+test('total debt commitment basis is explicit and malformed fee assumptions block pricing', () => {
+  const state = createInitialProjectState();
+  state.seniorOriginationFeePct = 1;
+  state.seniorOriginationFeeBasis = 'TOTAL_DEBT_COMMITMENTS';
+  state.mezzOriginationFeePct = 0;
+  const totalDebtBasis = calculateProjectModel(state);
+  assert.equal(
+    totalDebtBasis.seniorOriginationFee,
+    roundCents((totalDebtBasis.seniorDebtAmount + totalDebtBasis.mezzOrGrantAmount) * 0.01)
+  );
+
+  const invalid = calculateProjectModel({
+    ...state,
+    seniorOriginationFeePct: -1,
+  });
+  assert.equal(invalid.calculationBlocked, true);
+  assert.ok(invalid.fieldErrors.seniorOriginationFeePct);
+});

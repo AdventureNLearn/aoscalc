@@ -187,6 +187,9 @@ export interface ComputedProjectModel {
   effectiveSeniorRatePct: number;
   effectivePermRatePct: number;
   originationFees: number;
+  seniorOriginationFee: number;
+  mezzOriginationFee: number;
+  bondIssuanceCosts: number;
   constructionInterestReserve: number;
   seniorCapitalizedInterest: number;
   mezzCapitalizedInterest: number;
@@ -434,7 +437,13 @@ function solveCapitalStack(input: {
   mezzPct: number;
   seniorRatePct: number;
   mezzRatePct: number;
-  originationFeePct: number;
+  seniorOriginationFeePct: number;
+  mezzOriginationFeePct: number;
+  seniorOriginationFeeBasis: 'SENIOR_COMMITMENT' | 'TOTAL_DEBT_COMMITMENTS';
+  mezzOriginationFeeBasis: 'MEZZ_COMMITMENT' | 'TOTAL_DEBT_COMMITMENTS';
+  bondIssuanceCostPct: number;
+  fundingMode: 'PRIVATE_LOAN' | 'PUBLIC_BOND';
+  mezzOriginationFeeAppliesToGrant: boolean;
   constMonths: number;
   accrueMezz: boolean;
 }): {
@@ -442,6 +451,9 @@ function solveCapitalStack(input: {
   mezzOrGrantAmount: number;
   sponsorEquityAmount: number;
   originationFees: number;
+  seniorOriginationFee: number;
+  mezzOriginationFee: number;
+  bondIssuanceCosts: number;
   constructionInterestReserve: number;
   seniorCapitalizedInterest: number;
   mezzCapitalizedInterest: number;
@@ -463,6 +475,9 @@ function solveCapitalStack(input: {
     mezzOrGrantAmount: 0,
     sponsorEquityAmount: 0,
     originationFees: 0,
+    seniorOriginationFee: 0,
+    mezzOriginationFee: 0,
+    bondIssuanceCosts: 0,
     constructionInterestReserve: 0,
     seniorCapitalizedInterest: 0,
     mezzCapitalizedInterest: 0,
@@ -478,7 +493,9 @@ function solveCapitalStack(input: {
   const preFinanceCents = toCents(input.preFinanceCost);
   if (preFinanceCents <= 0) return empty;
 
-  const feeRate = Math.max(0, Number(input.originationFeePct) || 0) / 100;
+  const seniorFeeRate = Math.max(0, Number(input.seniorOriginationFeePct) || 0) / 100;
+  const mezzFeeRate = Math.max(0, Number(input.mezzOriginationFeePct) || 0) / 100;
+  const bondIssuanceRate = Math.max(0, Number(input.bondIssuanceCostPct) || 0) / 100;
   let candidateTdcCents = preFinanceCents;
   let settled:
     | {
@@ -486,6 +503,9 @@ function solveCapitalStack(input: {
         mezzCents: number;
         equityCents: number;
         feeCents: number;
+        seniorFeeCents: number;
+        mezzFeeCents: number;
+        bondIssuanceCents: number;
         totalTdcCents: number;
         simulation: DrawScheduleResult;
       }
@@ -498,6 +518,9 @@ function solveCapitalStack(input: {
         mezzCents: number;
         equityCents: number;
         feeCents: number;
+        seniorFeeCents: number;
+        mezzFeeCents: number;
+        bondIssuanceCents: number;
         simulation: DrawScheduleResult;
       }
     | undefined;
@@ -512,7 +535,19 @@ function solveCapitalStack(input: {
       mezzCents = Math.max(0, candidateTdcCents - seniorCents);
     }
     const equityCents = candidateTdcCents - seniorCents - mezzCents;
-    const feeCents = toCents(fromCents(seniorCents) * feeRate);
+    const seniorFeeBasisCents = input.seniorOriginationFeeBasis === 'TOTAL_DEBT_COMMITMENTS'
+      ? seniorCents + mezzCents
+      : seniorCents;
+    const mezzFeeEligible = input.fundingMode === 'PRIVATE_LOAN' || input.mezzOriginationFeeAppliesToGrant;
+    const mezzFeeBasisCents = input.mezzOriginationFeeBasis === 'TOTAL_DEBT_COMMITMENTS'
+      ? seniorCents + mezzCents
+      : mezzCents;
+    const seniorFeeCents = toCents(fromCents(seniorFeeBasisCents) * seniorFeeRate);
+    const mezzFeeCents = mezzFeeEligible ? toCents(fromCents(mezzFeeBasisCents) * mezzFeeRate) : 0;
+    const bondIssuanceCents = input.fundingMode === 'PUBLIC_BOND'
+      ? toCents(fromCents(seniorCents) * bondIssuanceRate)
+      : 0;
+    const feeCents = seniorFeeCents + mezzFeeCents + bondIssuanceCents;
 
     // The origination fee is a separate closing use. It is funded at close
     // through the same equity -> mezzanine/grant -> senior waterfall; debt-funded
@@ -540,6 +575,9 @@ function solveCapitalStack(input: {
       mezzCents,
       equityCents,
       feeCents,
+      seniorFeeCents,
+      mezzFeeCents,
+      bondIssuanceCents,
       simulation,
     };
     if (nextTdcCents === candidateTdcCents) {
@@ -548,6 +586,9 @@ function solveCapitalStack(input: {
         mezzCents,
         equityCents,
         feeCents,
+        seniorFeeCents,
+        mezzFeeCents,
+        bondIssuanceCents,
         totalTdcCents: candidateTdcCents,
         simulation,
       };
@@ -572,6 +613,9 @@ function solveCapitalStack(input: {
         mezzCents: chosen.mezzCents,
         equityCents: totalTdcCents - chosen.seniorCents - chosen.mezzCents,
         feeCents: chosen.feeCents,
+        seniorFeeCents: chosen.seniorFeeCents,
+        mezzFeeCents: chosen.mezzFeeCents,
+        bondIssuanceCents: chosen.bondIssuanceCents,
         totalTdcCents,
         simulation: chosen.simulation,
       };
@@ -589,6 +633,9 @@ function solveCapitalStack(input: {
     mezzCents,
     equityCents,
     feeCents,
+    seniorFeeCents,
+    mezzFeeCents,
+    bondIssuanceCents,
     simulation,
   } = settled;
   return {
@@ -596,6 +643,9 @@ function solveCapitalStack(input: {
     mezzOrGrantAmount: fromCents(mezzCents),
     sponsorEquityAmount: fromCents(equityCents),
     originationFees: fromCents(feeCents),
+    seniorOriginationFee: fromCents(seniorFeeCents),
+    mezzOriginationFee: fromCents(mezzFeeCents),
+    bondIssuanceCosts: fromCents(bondIssuanceCents),
     constructionInterestReserve: simulation.constructionInterestReserve,
     seniorCapitalizedInterest: simulation.seniorCapitalizedInterest,
     mezzCapitalizedInterest: simulation.mezzCapitalizedInterest,
@@ -909,7 +959,13 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     mezzPct: Number(state.mezzOrGrantPct) || 0,
     seniorRatePct: effectiveSeniorRatePct,
     mezzRatePct: Math.max(0, Number(state.mezzRatePct) || 0),
-    originationFeePct: Math.max(0, Number(state.originationFeePct) || 0),
+    seniorOriginationFeePct: Math.max(0, Number(state.seniorOriginationFeePct ?? state.originationFeePct) || 0),
+    mezzOriginationFeePct: Math.max(0, Number(state.mezzOriginationFeePct) || 0),
+    seniorOriginationFeeBasis: state.seniorOriginationFeeBasis ?? 'SENIOR_COMMITMENT',
+    mezzOriginationFeeBasis: state.mezzOriginationFeeBasis ?? 'MEZZ_COMMITMENT',
+    bondIssuanceCostPct: Math.max(0, Number(state.bondIssuanceCostPct) || 0),
+    fundingMode: state.fundingMode,
+    mezzOriginationFeeAppliesToGrant: state.mezzOriginationFeeAppliesToGrant ?? false,
     constMonths,
     accrueMezz: state.fundingMode === 'PRIVATE_LOAN',
   });
@@ -924,6 +980,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const mezzOrGrantAmount = capitalStack.mezzOrGrantAmount;
   const sponsorEquityAmount = capitalStack.sponsorEquityAmount;
   const originationFees = capitalStack.originationFees;
+  const seniorOriginationFee = capitalStack.seniorOriginationFee;
+  const mezzOriginationFee = capitalStack.mezzOriginationFee;
+  const bondIssuanceCosts = capitalStack.bondIssuanceCosts;
   const constructionInterestReserve = capitalStack.constructionInterestReserve;
   const seniorCapitalizedInterest = capitalStack.seniorCapitalizedInterest;
   const mezzCapitalizedInterest = capitalStack.mezzCapitalizedInterest;
@@ -1394,6 +1453,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     effectiveSeniorRatePct,
     effectivePermRatePct,
     originationFees,
+    seniorOriginationFee,
+    mezzOriginationFee,
+    bondIssuanceCosts,
     constructionInterestReserve,
     seniorCapitalizedInterest,
     mezzCapitalizedInterest,
