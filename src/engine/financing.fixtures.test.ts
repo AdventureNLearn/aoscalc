@@ -15,7 +15,8 @@ function fixtureBase(): ProjectState {
     gsf: 80_000,
     customCostSF: 100,
   };
-  state.landCost = 1_659_200;
+  // The engine's cent-rounded CSI division aggregation produces $8,340,799.98 in direct cost; the two-cent land adjustment makes the controlled pre-financing basis exactly $10,000,000.00.
+  state.landCost = 1_659_200.02;
   state.ffeCost = 0;
   state.operatingReserve = 0;
   state.localCciAdjPct = 0;
