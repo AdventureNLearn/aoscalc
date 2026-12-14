@@ -180,7 +180,8 @@ function calc(){
     effTax:M.localContext.effectiveTaxPct, locLbl:M.localContext.fullLocationLabel, loc:M.blendedLocationFactor,
     csi:M.csiTotalsMap, slots:slots, gsf:M.totalGSF, nsf:M.totalNSF, bldg:M.totalBuildingGSF, civil:M.totalCivilSiteGSF,
     occ:M.totalOccupants, coolTons:M.coolingTons, peakKva:M.peakElectricalKVA, direct:M.directTradeSubtotal,
-    hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, intRes:M.constructionInterestReserve,
+    hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, mezzCommit:M.mezzOrGrantAmount, equityCommit:M.sponsorEquityAmount,
+    intRes:M.constructionInterestReserve, origFee:M.originationFees,
     seniorCapInt:M.seniorCapitalizedInterest, mezzCapInt:M.mezzCapitalizedInterest,
     seniorEndBal:M.seniorEndingBalance, mezzEndBal:M.mezzEndingBalance,
     equityFee:M.sponsorEquityUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
@@ -300,6 +301,9 @@ function render(){
       </div>
       <div><p style="color:var(--muted);margin-bottom:6px">Capital Stack & Closeout</p>
         <div>Senior Principal Commitment: <b>\${fmtF(M.srLoan)}</b></div>
+        <div>Mezzanine / Grant Commitment: <b>\${fmtF(M.mezzCommit)}</b></div>
+        <div>Sponsor Equity Commitment: <b>\${fmtF(M.equityCommit)}</b></div>
+        <div>Senior Origination Fee (equity-funded at close): <b>\${fmtF(M.origFee)}</b></div>
         <div>Senior Capitalized Interest: <b>\${fmtF(M.seniorCapInt)}</b></div>
         <div>Mezzanine Capitalized Interest: <b>\${fmtF(M.mezzCapInt)}</b></div>
         <div>Senior Ending Balance: <b>\${fmtF(M.seniorEndBal)}</b></div>
