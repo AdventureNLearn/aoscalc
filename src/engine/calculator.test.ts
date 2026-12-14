@@ -1076,7 +1076,15 @@ test('amortization at or below zero does not report zero debt service', () => {
     assert.equal(model.annualPermanentDebtService, null);
     assert.equal(model.year2DSCR, null);
     assert.ok(model.inputErrors.some((message) => message.toLowerCase().includes('amort')));
-    assert.ok(model.seniorDebtAmount > 0);
+    assert.ok(
+      model.seniorDebtAmount > 0,
+      JSON.stringify({
+        blockingErrors: model.blockingErrors,
+        inputErrors: model.inputErrors,
+        preFinanceCost: model.preFinanceCost,
+        totalDevelopmentCost: model.totalDevelopmentCost,
+      })
+    );
   }
 });
 
