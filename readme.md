@@ -6,6 +6,7 @@ A deterministic, multi-sector US construction estimating, conceptual engineering
 - **Live App (AI Studio):** https://aoscalc.ai.studio
 - **Live App (Grok Build):** https://aoscalc.grok.me
 - **Agent / Workflow Index:** [`llms.txt`](./llms.txt)
+- **Product Roadmap:** [`docs/LOOKING_AHEAD.md`](./docs/LOOKING_AHEAD.md)
 
 ## What It Does
 AOS Calc runs a single pure TypeScript calculation engine (`src/engine/calculator.ts`) across **8 US construction sectors**, **39 facility archetypes**, **23 CSI MasterFormat divisions**, and **56 US jurisdictions + local AHJ profiles**:
