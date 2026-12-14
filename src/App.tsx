@@ -55,6 +55,28 @@ import { ProjectState, RoleId, TabId, UseTypeSlot } from './types/project';
 const STORAGE_KEY = 'MERIDIAN_AEECDFM_STATE_V1';
 const THEME_KEY = 'MERIDIAN_AEECDFM_THEME_V1';
 
+class ModuleLoadBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+          This module could not be loaded. Return to another section and try again, or refresh the application.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 interface NavModule {
   id: TabId;
   label: string;
@@ -228,6 +250,7 @@ export default function App() {
   // Fix/Solution Applied: Debounce recalculation by 150ms, and load the calculator and each tab only when that screen is opened. (Batboy_Supreme)
   const [calcState, setCalcState] = useState(projectState);
   const [engine, setEngine] = useState<typeof import('./engine/calculator') | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setCalcState(projectState), 150);
@@ -237,9 +260,14 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'landing') return;
     let cancel = false;
-    import('./engine/calculator').then((mod) => {
-      if (!cancel) setEngine(mod);
-    });
+    setEngineError(null);
+    import('./engine/calculator')
+      .then((mod) => {
+        if (!cancel) setEngine(mod);
+      })
+      .catch(() => {
+        if (!cancel) setEngineError('The calculation engine could not be loaded. Check your connection and refresh the application.');
+      });
     return () => {
       cancel = true;
     };
@@ -333,20 +361,24 @@ export default function App() {
   };
 
   const handleExportStandaloneHtml = () => {
-    void import('./engine/standaloneExporter').then(({ generateStandaloneHtml }) => {
-    const html = generateStandaloneHtml(projectState);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const safeName = projectState.projectName
-      .replace(/[^a-zA-Z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '');
-    a.download = `${safeName || 'AEECDFM_Project'}_Standalone_Calculator.html`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showNotice('Downloaded standalone offline HTML calculator.');
-    });
+    void import('./engine/standaloneExporter')
+      .then(({ generateStandaloneHtml }) => {
+        const html = generateStandaloneHtml(projectState);
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const safeName = projectState.projectName
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '');
+        a.download = `${safeName || 'AEECDFM_Project'}_Standalone_Calculator.html`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showNotice('Downloaded standalone offline HTML calculator.');
+      })
+      .catch(() => {
+        showNotice('Standalone export could not be loaded. Refresh the application and try again.');
+      });
   };
 
   const handleSaveJson = () => {
@@ -523,6 +555,8 @@ export default function App() {
           onStartWalkthrough={() => setShowWalkthroughModal(true)}
           onLaunchTool={(t) => navigateToTab(t || 'dashboard')}
         />
+      ) : engineError ? (
+        <div role="alert" className="flex-1 flex items-center justify-center px-6 text-center text-sm text-red-600 dark:text-red-400">{engineError}</div>
       ) : !model || !engine ? (
         <div className="flex-1 flex items-center justify-center text-sm text-slate-500">Calculating project…</div>
       ) : (
@@ -815,7 +849,8 @@ export default function App() {
             )}
 
             {/* Active Module View */}
-            <Suspense fallback={<div className="text-sm text-slate-500">Loading module…</div>}>
+            <ModuleLoadBoundary key={activeTab}>
+              <Suspense fallback={<div className="text-sm text-slate-500">Loading module…</div>}>
             <div>
               {activeTab === 'dashboard' && (
                 <DashboardTab
@@ -896,7 +931,8 @@ export default function App() {
                 />
               )}
             </div>
-            </Suspense>
+              </Suspense>
+            </ModuleLoadBoundary>
           </main>
         </div>
       </div>

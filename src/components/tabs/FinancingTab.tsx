@@ -243,9 +243,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               min={5}
               max={45}
               value={state.permAmortYrs}
-              onChange={(e) =>
-                onUpdateState('permAmortYrs', Math.max(5, Number(e.target.value) || 30))
-              }
+              onChange={(e) => onUpdateState('permAmortYrs', Number(e.target.value))}
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
           </div>
