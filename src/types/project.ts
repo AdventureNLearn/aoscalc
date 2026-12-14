@@ -378,7 +378,18 @@ export interface ProjectState {
   fundingMode: 'PRIVATE_LOAN' | 'PUBLIC_BOND';
   seniorDebtPct: number;
   seniorRatePct: number;
+  /** Legacy senior-only origination fee rate; retained for saved-project compatibility. */
   originationFeePct: number;
+  /** Optional explicit senior origination fee rate; falls back to originationFeePct. */
+  seniorOriginationFeePct?: number;
+  /** Optional mezzanine origination fee rate; defaults to 0%. */
+  mezzOriginationFeePct?: number;
+  seniorOriginationFeeBasis?: 'SENIOR_COMMITMENT' | 'TOTAL_DEBT_COMMITMENTS';
+  mezzOriginationFeeBasis?: 'MEZZ_COMMITMENT' | 'TOTAL_DEBT_COMMITMENTS';
+  /** Grants are excluded from mezzanine lender fees unless explicitly enabled. */
+  mezzOriginationFeeAppliesToGrant?: boolean;
+  /** Separate bond issuance cost rate; defaults to 0% and is not a loan origination fee. */
+  bondIssuanceCostPct?: number;
   mezzOrGrantPct: number;
   mezzRatePct: number;
   permRatePct: number;
