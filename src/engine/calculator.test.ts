@@ -1269,6 +1269,13 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
   assert.equal(exported.direct, model.directTradeSubtotal);
   assert.equal(exported.intRes, model.constructionInterestReserve);
   assert.equal(exported.srLoan, model.seniorDebtAmount);
+  assert.equal(exported.mezzCommit, model.mezzOrGrantAmount);
+  assert.equal(exported.equityCommit, model.sponsorEquityAmount);
+  assert.equal(exported.seniorCapInt, model.seniorCapitalizedInterest);
+  assert.equal(exported.mezzCapInt, model.mezzCapitalizedInterest);
+  assert.equal(exported.seniorEndBal, model.seniorEndingBalance);
+  assert.equal(exported.mezzEndBal, model.mezzEndingBalance);
+  assert.equal(exported.origFee, model.originationFees);
   assert.equal(exported.y2NOI, model.year2Summary.noi);
   assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
   assert.equal(
