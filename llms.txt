@@ -39,7 +39,7 @@
    - `+ constructionInterestReserve + originationFees = totalDevelopmentCost`
 5. **Construction Financing (EOM / Capitalized Interest):**
    - Senior, mezzanine/grant, and sponsor equity amounts are principal/funding commitments sized as percentages of total development cost; capitalized interest is not included in those commitment amounts.
-   - Sponsor equity funds the senior origination fee at closing; the fee remains a separate TDC use and is deducted from the equity budget before monthly construction draws.
+   - The senior origination fee is a separate closing use funded at close through the same equity -> mezzanine/grant -> senior waterfall. Any debt-funded fee is part of the opening loan balance and accrues interest in construction month one.
    - Monthly S-curve construction draws sum to `preFinanceCost`, not TDC. Each draw is allocated equity-first, then mezzanine/grant, then senior.
    - Interest is calculated on each facility's opening balance, capitalized at month-end, and new end-of-month principal draws begin accruing in the following month.
    - Capitalized interest increases ending loan balances beyond original principal commitments and is not a new cash draw or a second project-cost draw.
