@@ -1138,6 +1138,24 @@ test('construction financing uses EOM draws and monthly capitalized opening-bala
     model.totalDevelopmentCost
   );
 
+  const takeoutMonthlyRate = model.effectivePermRatePct / 100 / 12;
+  const takeoutMonths = state.permAmortYrs * 12;
+  const expectedSeniorTakeoutPayment =
+    model.seniorEndingBalance > 0
+      ? takeoutMonthlyRate > 0
+        ? (model.seniorEndingBalance *
+            (takeoutMonthlyRate * Math.pow(1 + takeoutMonthlyRate, takeoutMonths))) /
+          (Math.pow(1 + takeoutMonthlyRate, takeoutMonths) - 1)
+        : model.seniorEndingBalance / takeoutMonths
+      : 0;
+  const expectedMezzInterestOnly =
+    model.mezzEndingBalance * (state.mezzRatePct / 100 / 12);
+  assert.equal(
+    model.monthlyPermanentDebtService,
+    roundCents(expectedSeniorTakeoutPayment + expectedMezzInterestOnly),
+    'Takeout debt service must include capitalized construction interest'
+  );
+
   const publicBond = calculateProjectModel({ ...state, fundingMode: 'PUBLIC_BOND' });
   assert.equal(publicBond.mezzCapitalizedInterest, 0, 'Public grant funding must not accrue mezzanine interest');
 });
