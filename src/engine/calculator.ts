@@ -495,6 +495,9 @@ function solveCapitalStack(input: {
     );
     const nextTdcCents =
       preFinanceCents + feeCents + toCents(simulation.constructionInterestReserve);
+    if (!Number.isSafeInteger(nextTdcCents) || nextTdcCents <= 0) {
+      return { ...empty, unsolvable: true };
+    }
 
     if (nextTdcCents === candidateTdcCents) {
       settled = { seniorCents, mezzCents, equityCents, feeCents, simulation };
