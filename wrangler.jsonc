@@ -1,10 +1,28 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "aoscalc",
-  "compatibility_date": "2026-12-13",
+  "compatibility_date": "2026-12-08",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": false,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  },
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
   },
+  "workers_dev": true,
+  "preview_urls": true,
   "previews": {}
 }
