@@ -184,7 +184,8 @@ function calc(){
     intRes:M.constructionInterestReserve, origFee:M.originationFees,
     seniorCapInt:M.seniorCapitalizedInterest, mezzCapInt:M.mezzCapitalizedInterest,
     seniorEndBal:M.seniorEndingBalance, mezzEndBal:M.mezzEndingBalance,
-    equityFee:M.sponsorEquityUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
+    equityFee:M.sponsorEquityUsedForOriginationFee, mezzFee:M.mezzUsedForOriginationFee,
+    seniorFee:M.seniorUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
     blocked:M.calculationBlocked, blockingErrors:M.blockingErrors || [],
     m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y2DSCR:M.year2DSCR,
     annDebt:M.annualPermanentDebtService, stormCFS:M.peakStormwaterCFS,
@@ -303,7 +304,8 @@ function render(){
         <div>Senior Principal Commitment: <b>\${fmtF(M.srLoan)}</b></div>
         <div>Mezzanine / Grant Commitment: <b>\${fmtF(M.mezzCommit)}</b></div>
         <div>Sponsor Equity Commitment: <b>\${fmtF(M.equityCommit)}</b></div>
-        <div>Senior Origination Fee (equity-funded at close): <b>\${fmtF(M.origFee)}</b></div>
+        <div>Senior Origination Fee (closing use): <b>\${fmtF(M.origFee)}</b></div>
+        <div>Fee Funded by Equity / Mezz / Senior: <b>\${fmtF(M.equityFee)} / \${fmtF(M.mezzFee)} / \${fmtF(M.seniorFee)}</b></div>
         <div>Senior Capitalized Interest: <b>\${fmtF(M.seniorCapInt)}</b></div>
         <div>Mezzanine Capitalized Interest: <b>\${fmtF(M.mezzCapInt)}</b></div>
         <div>Senior Ending Balance: <b>\${fmtF(M.seniorEndBal)}</b></div>
