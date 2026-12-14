@@ -53,13 +53,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   // Fix/Solution Applied: The label states the cap rate and the sale-cost percent taken off that value. (Batboy_Supreme)
   // Issues/Problems Found: The basis note said sales tax applied to a flat 48% material share.
   // Fix/Solution Applied: The note uses the weighted material share the tax allowance actually uses. (Batboy_Supreme)
-  const landFinancingAndReserves =
+  const landAndReserves =
     state.landCost +
     state.ffeCost +
     state.operatingReserve +
-    model.ownerReserve +
-    model.constructionInterestReserve +
-    model.originationFees;
+    model.ownerReserve;
 
   return (
     <div className="space-y-6">
@@ -249,10 +247,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">
-                Land, FF&E, Reserves & Financing
+                Land, FF&E & Operating / Owner Reserves
               </dt>
               <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {money(landFinancingAndReserves)}
+                {money(landAndReserves)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-600 dark:text-slate-400">Senior Origination Fee</dt>
+              <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
+                {money(model.originationFees)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-600 dark:text-slate-400">Capitalized Construction Interest</dt>
+              <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
+                {money(model.constructionInterestReserve)}
               </dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between gap-3 text-sm font-bold">
