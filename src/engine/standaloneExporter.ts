@@ -181,7 +181,9 @@ function calc(){
     csi:M.csiTotalsMap, slots:slots, gsf:M.totalGSF, nsf:M.totalNSF, bldg:M.totalBuildingGSF, civil:M.totalCivilSiteGSF,
     occ:M.totalOccupants, coolTons:M.coolingTons, peakKva:M.peakElectricalKVA, direct:M.directTradeSubtotal,
     hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, intRes:M.constructionInterestReserve,
-    tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
+    seniorCapInt:M.seniorCapitalizedInterest, mezzCapInt:M.mezzCapitalizedInterest,
+    seniorEndBal:M.seniorEndingBalance, mezzEndBal:M.mezzEndingBalance,
+    equityFee:M.sponsorEquityUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
     blocked:M.calculationBlocked, blockingErrors:M.blockingErrors || [],
     m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y2DSCR:M.year2DSCR,
     annDebt:M.annualPermanentDebtService, stormCFS:M.peakStormwaterCFS,
@@ -229,7 +231,7 @@ function render(){
     </tbody></table></div></div>
     
     <div style="margin-top:16px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;font-size:12px;color:var(--muted)">
-      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Markup Basis: \${M.basisMode==='STANDARD_COMMERCIAL'?'Standard Commercial (Burdened Basis + Separate Owner Reserve)':'Simple Direct-Trade Basis'} · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Construction interest is calculated as simple monthly accrual on end-of-month cumulative debt balances. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
+      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Markup Basis: \${M.basisMode==='STANDARD_COMMERCIAL'?'Standard Commercial (Burdened Basis + Separate Owner Reserve)':'Simple Direct-Trade Basis'} · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Construction draws occur at month-end. Interest accrues on opening loan balances, capitalizes monthly, and new draws begin accruing in the following month. Principal commitments exclude capitalized interest. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
       \${M.belowGradeExcavationCY>0?\`<br><b>Below-Grade Excavation:</b> \${fmtN(M.belowGradeExcavationCY)} CY.\`:''}
       \${M.ownerRes>0?\`<br><b>Owner Contingency Reserve:</b> \${fmtF(M.ownerRes)} (Carried separately outside Hard Cost). \`:''}
     </div></div>\`
@@ -297,8 +299,12 @@ function render(){
         <div>Peak Electrical: <b>\${fmtN(M.peakKva,1)} kVA</b></div>
       </div>
       <div><p style="color:var(--muted);margin-bottom:6px">Capital Stack & Closeout</p>
-        <div>Senior Debt / Bond: <b>\${fmtF(M.srLoan)}</b></div>
-        <div>Construction Interest: <b>\${fmtF(M.intRes)}</b></div>
+        <div>Senior Principal Commitment: <b>\${fmtF(M.srLoan)}</b></div>
+        <div>Senior Capitalized Interest: <b>\${fmtF(M.seniorCapInt)}</b></div>
+        <div>Mezzanine Capitalized Interest: <b>\${fmtF(M.mezzCapInt)}</b></div>
+        <div>Senior Ending Balance: <b>\${fmtF(M.seniorEndBal)}</b></div>
+        <div>Mezzanine Ending Balance: <b>\${fmtF(M.mezzEndBal)}</b></div>
+        <div>Construction Interest Total: <b>\${fmtF(M.intRes)}</b></div>
         <div>Annual CapEx Reserve: <b>\${fmtF(M.capexYr)}/yr</b></div>
       </div>
     </div></div>
