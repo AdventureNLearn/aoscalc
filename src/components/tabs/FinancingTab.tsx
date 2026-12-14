@@ -367,7 +367,19 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dd className="font-mono tabular-nums">{money(state.ffeCost)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-slate-600 dark:text-slate-400">Loan / Bond Origination Fees</dt>
+              <dt className="text-slate-600 dark:text-slate-400">Senior Origination Fee</dt>
+              <dd className="font-mono tabular-nums">{money(model.seniorOriginationFee)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine Origination Fee</dt>
+              <dd className="font-mono tabular-nums">{money(model.mezzOriginationFee)}</dd>
+            </div>
+            {state.fundingMode === 'PUBLIC_BOND' && <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Bond Issuance Costs</dt>
+              <dd className="font-mono tabular-nums">{money(model.bondIssuanceCosts)}</dd>
+            </div>}
+            <div className="flex justify-between font-semibold">
+              <dt className="text-slate-600 dark:text-slate-400">Total Financing Closing Costs</dt>
               <dd className="font-mono tabular-nums">{money(model.originationFees)}</dd>
             </div>
             <div className="flex justify-between">
