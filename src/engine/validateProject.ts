@@ -72,7 +72,10 @@ export function collectInputErrors(state: ProjectState): ProjectInputCheck {
   ];
 
   for (const [key, min, max, message] of ranges) {
-    const value = state[key];
+    // Older saved projects predate the explicit exit-sale-cost field; preserve the historical 2% default.
+    const value = key === 'exitSaleCostPct' && state.exitSaleCostPct === undefined
+      ? 2
+      : state[key];
     const numeric = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(numeric)) {
       fail(check, String(key), 'Enter a number.');
