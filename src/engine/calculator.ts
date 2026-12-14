@@ -486,6 +486,18 @@ function solveCapitalStack(input: {
         mezzCents: number;
         equityCents: number;
         feeCents: number;
+        totalTdcCents: number;
+        simulation: DrawScheduleResult;
+      }
+    | undefined;
+  let previousState:
+    | {
+        candidateTdcCents: number;
+        nextTdcCents: number;
+        seniorCents: number;
+        mezzCents: number;
+        equityCents: number;
+        feeCents: number;
         simulation: DrawScheduleResult;
       }
     | undefined;
@@ -521,10 +533,52 @@ function solveCapitalStack(input: {
       return { ...empty, unsolvable: true };
     }
 
+    const currentState = {
+      candidateTdcCents,
+      nextTdcCents,
+      seniorCents,
+      mezzCents,
+      equityCents,
+      feeCents,
+      simulation,
+    };
     if (nextTdcCents === candidateTdcCents) {
-      settled = { seniorCents, mezzCents, equityCents, feeCents, simulation };
+      settled = {
+        seniorCents,
+        mezzCents,
+        equityCents,
+        feeCents,
+        totalTdcCents: candidateTdcCents,
+        simulation,
+      };
       break;
     }
+
+    // Cent rounding can create a two-value one-cent cycle even when the
+    // underlying continuous financing equation converges. Resolve only that
+    // exact one-cent case by assigning the residual cent to the sponsor equity
+    // commitment; never alter a monthly interest amount to force reconciliation.
+    if (
+      previousState &&
+      nextTdcCents === previousState.candidateTdcCents &&
+      Math.abs(previousState.nextTdcCents - previousState.candidateTdcCents) === 1
+    ) {
+      const chosen = previousState.nextTdcCents > previousState.candidateTdcCents
+        ? previousState
+        : currentState;
+      const totalTdcCents = chosen.nextTdcCents;
+      settled = {
+        seniorCents: chosen.seniorCents,
+        mezzCents: chosen.mezzCents,
+        equityCents: totalTdcCents - chosen.seniorCents - chosen.mezzCents,
+        feeCents: chosen.feeCents,
+        totalTdcCents,
+        simulation: chosen.simulation,
+      };
+      break;
+    }
+
+    previousState = currentState;
     candidateTdcCents = nextTdcCents;
   }
 
@@ -550,7 +604,7 @@ function solveCapitalStack(input: {
     sponsorEquityUsedForOriginationFee: simulation.originationFeeEquityFunded,
     mezzUsedForOriginationFee: simulation.originationFeeMezzFunded,
     seniorUsedForOriginationFee: simulation.originationFeeSeniorFunded,
-    totalDevelopmentCost: fromCents(candidateTdcCents),
+    totalDevelopmentCost: fromCents(settled.totalTdcCents),
     drawSchedule: simulation.drawSchedule,
     unsolvable: false,
   };
