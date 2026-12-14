@@ -1191,6 +1191,9 @@ export function createInitialProjectState(): ProjectState {
     permRatePct: 5.95,
     permAmortYrs: 30,
     exitCapRatePct: 6.0,
+    // Issues/Problems Found: Stabilized value was the gross cap-rate value, with nothing taken off for a sale.
+    // Fix/Solution Applied: Carry a 2% exit sale cost and deduct it from the cap-rate value. (Batboy_Supreme)
+    exitSaleCostPct: 2,
     constMonths: 30,
     operatingReserve: 2500000,
     yr2RevEscPct: 3.2,

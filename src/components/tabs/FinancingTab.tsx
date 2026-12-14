@@ -1,9 +1,12 @@
 import React from 'react';
+import { NumericField } from '../NumericField';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { ProjectState } from '../../types/project';
+import { DscrWarning } from '../DscrWarning';
 
 interface FinancingTabProps {
   state: ProjectState;
@@ -16,8 +19,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
   model,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined, headline = false) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull, headline);
+  // Issues/Problems Found: Uses of funds omitted the owner contingency reserve, so the listed uses did not add up to total development cost.
+  // Fix/Solution Applied: The owner reserve is listed with the other uses. (Batboy_Supreme)
+  // Issues/Problems Found: Exit value had no place to enter a sale cost, so the cap-rate value was shown as if it were net proceeds.
+  // Fix/Solution Applied: Added an exit sale cost percent next to the cap rate. (Batboy_Supreme)
+  // Issues/Problems Found: The mezzanine rate was used in debt service but the financing screen had no field for it.
+  // Fix/Solution Applied: Added a mezzanine rate input next to the mezzanine percent. (Batboy_Supreme)
   return (
     <div className="space-y-6">
+      <DscrWarning model={model} />
       {/* Financing Structure Inputs */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
@@ -169,6 +181,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
           </div>
+          <NumericField
+            id="fin-mezz-rate"
+            label="Mezzanine Rate (%)"
+            value={state.mezzRatePct}
+            min={0}
+            max={30}
+            step={0.1}
+            externalError={model.fieldErrors.mezzRatePct}
+            onCommit={(next) => onUpdateState('mezzRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <div>
             <label
               htmlFor="fin-months"
@@ -226,22 +249,33 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
           </div>
+          <NumericField
+            id="fin-cap"
+            label="Exit Valuation Cap Rate (%)"
+            value={state.exitCapRatePct}
+            exclusiveMin={0}
+            max={15}
+            step={0.1}
+            externalError={model.fieldErrors.exitCapRatePct}
+            onCommit={(next) => onUpdateState('exitCapRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <div>
             <label
-              htmlFor="fin-cap"
+              htmlFor="fin-sale-cost"
               className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
             >
-              Exit Valuation Cap Rate (%)
+              Exit Sale Cost (%)
             </label>
             <input
-              id="fin-cap"
+              id="fin-sale-cost"
               type="number"
               step={0.1}
-              min={2}
+              min={0}
               max={15}
-              value={state.exitCapRatePct}
+              value={state.exitSaleCostPct}
               onChange={(e) =>
-                onUpdateState('exitCapRatePct', Math.max(1, Number(e.target.value) || 6))
+                onUpdateState('exitSaleCostPct', Math.min(15, Math.max(0, Number(e.target.value) || 0)))
               }
               className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
             />
@@ -258,40 +292,44 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
           <dl className="space-y-2.5 text-xs">
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Land / Right-of-Way Acquisition</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.landCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(state.landCost)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Total Hard Construction</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalHardCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.totalHardCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Owner Contingency Reserve</dt>
+              <dd className="font-mono tabular-nums">{money(model.ownerReserve)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Total A&E, Permits & Soft Costs</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalSoftCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.totalSoftCost)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">FF&E / Specialty Owner Equipment</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.ffeCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(state.ffeCost)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Loan / Bond Origination Fees</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.originationFees)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.originationFees)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 S-Curve Construction Interest Reserve ({model.effectiveSeniorRatePct.toFixed(2)}%)
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.constructionInterestReserve)}
+                {money(model.constructionInterestReserve)}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Operating Deficit Reserve</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.operatingReserve)}</dd>
+              <dd className="font-mono tabular-nums">{money(state.operatingReserve)}</dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
               <dt>Total Project Uses</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
-                {formatCurrencyFull(model.totalDevelopmentCost)}
+                {money(model.totalDevelopmentCost)}
               </dd>
             </div>
           </dl>
@@ -309,7 +347,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                   : 'Senior Construction Debt'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
-                {formatCurrencyFull(model.seniorDebtAmount)}
+                {money(model.seniorDebtAmount)}
               </dd>
             </div>
             <div className="flex justify-between">
@@ -319,7 +357,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                   : 'Mezzanine Debt / Preferred Equity'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
-                {formatCurrencyFull(model.mezzOrGrantAmount)}
+                {money(model.mezzOrGrantAmount)}
               </dd>
             </div>
             <div className="flex justify-between">
@@ -329,13 +367,13 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                   : 'Sponsor / LP Common Equity'}
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
-                {formatCurrencyFull(model.sponsorEquityAmount)}
+                {money(model.sponsorEquityAmount)}
               </dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
               <dt>Total Project Sources</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
-                {formatCurrencyFull(model.totalDevelopmentCost)}
+                {money(model.totalDevelopmentCost)}
               </dd>
             </div>
             <div className="flex justify-between pt-2">
@@ -344,7 +382,9 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                 {state.permAmortYrs} yr)
               </dt>
               <dd className="font-mono tabular-nums font-semibold">
-                {formatCurrencyFull(model.annualPermanentDebtService)}
+                {model.annualPermanentDebtService == null
+                  ? '—'
+                  : money(model.annualPermanentDebtService)}
               </dd>
             </div>
             <div className="flex justify-between">
@@ -353,18 +393,20 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               </dt>
               <dd
                 className={`font-mono tabular-nums font-bold ${
-                  model.year2DSCR >= 1.25
+                  model.year2DSCR != null && model.year2DSCR >= 1.25
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : 'text-amber-600 dark:text-amber-400'
                 }`}
               >
-                {model.year2DSCR.toFixed(2)}x DSCR
+                {model.calculationBlocked || model.year2DSCR == null
+                  ? '—'
+                  : `${model.year2DSCR.toFixed(2)}x DSCR`}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Stabilized Yield on Total Cost</dt>
               <dd className="font-mono tabular-nums font-bold">
-                {model.stabilizedYieldOnCostPct.toFixed(2)}%
+                {model.calculationBlocked ? '—' : `${model.stabilizedYieldOnCostPct.toFixed(2)}%`}
               </dd>
             </div>
           </dl>
@@ -380,7 +422,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
           </h3>
           <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
             Equity-First Waterfall · Total Carry:{' '}
-            {formatCurrencyFull(model.constructionInterestReserve)}
+            {money(model.constructionInterestReserve)}
           </span>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
@@ -409,22 +451,22 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                     {row.pctComplete.toFixed(1)}%
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums">
-                    {formatCurrencyFull(row.monthlyDraw)}
+                    {money(row.monthlyDraw)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    {formatCurrencyFull(row.equityFunded)}
+                    {money(row.equityFunded)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    {formatCurrencyFull(row.grantOrMezzFunded)}
+                    {money(row.grantOrMezzFunded)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums">
-                    {formatCurrencyFull(row.seniorDebtFunded)}
+                    {money(row.seniorDebtFunded)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium">
-                    {formatCurrencyFull(row.cumulativeSeniorDebt)}
+                    {money(row.cumulativeSeniorDebt)}
                   </td>
                   <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                    {formatCurrencyFull(row.monthlyInterest)}
+                    {money(row.monthlyInterest)}
                   </td>
                 </tr>
               ))}

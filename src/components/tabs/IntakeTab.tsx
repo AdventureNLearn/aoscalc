@@ -12,6 +12,7 @@ import {
   ComputedProjectModel,
   estimateProgramUnits,
   formatCurrencyFull,
+  gatedAmount,
   getTopCsiDriversForArchetype,
 } from '../../engine/calculator';
 import { getProfilesForState } from '../../engine/localAhj';
@@ -61,6 +62,8 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
   onClearSlots,
   onClearAll,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
   const [subView, setSubView] = useState<ProgramSubView>('matrix');
   const [inspectedSlotIdx, setInspectedSlotIdx] = useState<number>(0);
   const [sectorFilter, setSectorFilter] = useState<UseTypeSectorId | 'ALL'>('ALL');
@@ -135,22 +138,38 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
     [searchFilteredArchetypes, sectorFilter]
   );
 
-  const inspectedSlot = state.useTypes[inspectedSlotIdx] || state.useTypes[0];
-  const inspectedArch =
-    FACILITY_ARCHETYPES[inspectedSlot.type] || FACILITY_ARCHETYPES.Commercial_Office;
-  const inspectedSector = sectorMetaMap.get(inspectedArch.sector);
+  // Issues/Problems Found: An empty use-type list crashed the program screen when it read the inspected slot.
+  // Fix/Solution Applied: Leave the inspected slot unset when there are no use types. (Batboy_Supreme)
+  const inspectedSlot = state.useTypes[inspectedSlotIdx] ?? state.useTypes[0];
+  // Issues/Problems Found: An unknown use type on the program screen was shown as a commercial office.
+  // Fix/Solution Applied: Show the unknown type as an error and do not substitute an office archetype. (Batboy_Supreme)
+  const inspectedArch = inspectedSlot
+    ? (FACILITY_ARCHETYPES[inspectedSlot.type] as
+        | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+        | undefined)
+    : undefined;
+  const inspectedSector = inspectedArch ? sectorMetaMap.get(inspectedArch.sector) : undefined;
   const inspectedTopDrivers = useMemo(
-    () => getTopCsiDriversForArchetype(inspectedArch, 4),
+    () => (inspectedArch ? getTopCsiDriversForArchetype(inspectedArch, 4) : []),
     [inspectedArch]
   );
-  const inspectedEstUnits = estimateProgramUnits(inspectedSlot.gsf, inspectedArch);
+  const inspectedEstUnits =
+    inspectedArch && inspectedSlot ? estimateProgramUnits(inspectedSlot.gsf, inspectedArch) : 0;
   const inspectedBaseCost =
-    inspectedSlot.customCostSF > 0 ? inspectedSlot.customCostSF : inspectedArch.baseCostSF;
+    inspectedArch && inspectedSlot
+      ? inspectedSlot.customCostSF > 0
+        ? inspectedSlot.customCostSF
+        : inspectedArch.baseCostSF
+      : 0;
   const inspectedAdjCost = inspectedBaseCost * model.blendedLocationFactor;
   const inspectedCoolingTons =
-    inspectedArch.coolingSfPerTon > 0 ? inspectedSlot.gsf / inspectedArch.coolingSfPerTon : 0;
+    inspectedArch && inspectedSlot && inspectedArch.coolingSfPerTon > 0
+      ? inspectedSlot.gsf / inspectedArch.coolingSfPerTon
+      : 0;
   const inspectedPeakKVA =
-    (inspectedSlot.gsf * inspectedArch.electricalWattsPerSF * 0.8) / 1000;
+    inspectedArch && inspectedSlot
+      ? (inspectedSlot.gsf * inspectedArch.electricalWattsPerSF * 0.8) / 1000
+      : 0;
 
   const nextTargetIdx = resolveTargetSlotIndex();
   const localCtx = model.localContext;
@@ -676,8 +695,19 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {state.useTypes.map((slot, idx) => {
-                    const arch =
-                      FACILITY_ARCHETYPES[slot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+                    const arch = FACILITY_ARCHETYPES[slot.type] as
+                      | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+                      | undefined;
+                    if (!arch) {
+                      return (
+                        <tr key={slot.id}>
+                          <td className="py-2.5 pr-1 font-mono font-semibold">#{slot.id}</td>
+                          <td colSpan={13} role="alert" className="py-2.5 px-2 text-red-700 dark:text-red-300">
+                            Unknown use type "{slot.type}" was not calculated.
+                          </td>
+                        </tr>
+                      );
+                    }
                     const sec = sectorMetaMap.get(arch.sector);
                     const baseCost =
                       slot.customCostSF > 0 ? slot.customCostSF : arch.baseCostSF;
@@ -779,7 +809,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                             min={0}
                             placeholder={`${arch.baseCostSF}`}
                             aria-label={`Override Base Cost per SF Slot ${slot.id}`}
-                            title={`Blank/0 = Editable US Baseline ($${arch.baseCostSF}/SF)`}
+                            title={model.calculationBlocked ? 'Baseline cost per SF' : `Blank/0 = Editable US Baseline ($${arch.baseCostSF}/SF)`}
                             value={slot.customCostSF === 0 ? '' : slot.customCostSF}
                             onChange={(e) =>
                               onUpdateSlot(
@@ -792,10 +822,10 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                           />
                         </td>
                         <td className="py-2.5 px-1 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {formatCurrencyFull(stateAdjCost)}
+                          {money(stateAdjCost)}
                         </td>
                         <td className="py-2.5 px-1 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                          {formatCurrencyFull(rowDirectCost)}
+                          {money(rowDirectCost)}
                         </td>
                         <td className="py-2 px-1 text-right">
                           <input
@@ -851,7 +881,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                             min={0}
                             placeholder={`${arch.defaultRevPerSFAnnual}`}
                             aria-label={`Custom Annual Revenue per SF Slot ${slot.id}`}
-                            title={`Blank/0 = Editable US Baseline ($${arch.defaultRevPerSFAnnual}/SF/Yr)`}
+                            title={model.calculationBlocked ? 'Baseline revenue per SF' : `Blank/0 = Editable US Baseline ($${arch.defaultRevPerSFAnnual}/SF/Yr)`}
                             value={slot.customRevRateSF === 0 ? '' : slot.customRevRateSF}
                             onChange={(e) =>
                               onUpdateSlot(
@@ -897,6 +927,15 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
             </div>
 
             {/* Selected Slot Identification, OpEx/Maint Overrides & Engineering Profile */}
+            {!inspectedSlot ? (
+              <div role="status" className="pt-5 border-t border-slate-200 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-300">
+                No use types are on this project.
+              </div>
+            ) : !inspectedArch ? (
+              <div role="alert" className="pt-5 border-t border-red-300 text-sm text-red-700 dark:text-red-300">
+                Unknown use type "{inspectedSlot.type}" was not calculated.
+              </div>
+            ) : (
             <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
@@ -998,7 +1037,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     id="inspector-cost-sf"
                     type="number"
                     min={0}
-                    placeholder={`Baseline: $${inspectedArch.baseCostSF}`}
+                    placeholder={model.calculationBlocked ? 'Baseline cost per SF' : `Baseline: $${inspectedArch.baseCostSF}`}
                     value={inspectedSlot.customCostSF === 0 ? '' : inspectedSlot.customCostSF}
                     onChange={(e) =>
                       onUpdateSlot(
@@ -1010,7 +1049,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   />
                   <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
-                    {state.stateCode} Adj: {formatCurrencyFull(inspectedAdjCost)}/SF
+                    {state.stateCode} Adj: {money(inspectedAdjCost)}/SF
                   </div>
                 </div>
 
@@ -1026,7 +1065,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     type="number"
                     min={0}
                     step={0.5}
-                    placeholder={`Baseline: $${inspectedArch.defaultRevPerSFAnnual}`}
+                    placeholder={model.calculationBlocked ? 'Baseline revenue per SF' : `Baseline: $${inspectedArch.defaultRevPerSFAnnual}`}
                     value={inspectedSlot.customRevRateSF === 0 ? '' : inspectedSlot.customRevRateSF}
                     onChange={(e) =>
                       onUpdateSlot(
@@ -1054,7 +1093,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     type="number"
                     min={0}
                     step={0.25}
-                    placeholder={`Baseline: $${inspectedArch.defaultOpExPerSFAnnual}`}
+                    placeholder={model.calculationBlocked ? 'Baseline operating cost per SF' : `Baseline: $${inspectedArch.defaultOpExPerSFAnnual}`}
                     value={inspectedSlot.customOpExSF === 0 ? '' : inspectedSlot.customOpExSF}
                     onChange={(e) =>
                       onUpdateSlot(
@@ -1066,7 +1105,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   />
                   <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
-                    Baseline ${inspectedArch.defaultOpExPerSFAnnual}/SF × CCI
+                    {model.calculationBlocked ? 'Baseline operating cost per SF × CCI' : `Baseline $${inspectedArch.defaultOpExPerSFAnnual}/SF × CCI`}
                   </div>
                 </div>
 
@@ -1082,7 +1121,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     type="number"
                     min={0}
                     step={0.25}
-                    placeholder={`Baseline: $${inspectedArch.maintenanceSFAnnual}`}
+                    placeholder={model.calculationBlocked ? 'Baseline maintenance per SF' : `Baseline: $${inspectedArch.maintenanceSFAnnual}`}
                     value={inspectedSlot.customMaintSF === 0 ? '' : inspectedSlot.customMaintSF}
                     onChange={(e) =>
                       onUpdateSlot(
@@ -1094,7 +1133,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   />
                   <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
-                    Baseline ${inspectedArch.maintenanceSFAnnual}/SF × Labor
+                    {model.calculationBlocked ? 'Baseline maintenance per SF × Labor' : `Baseline $${inspectedArch.maintenanceSFAnnual}/SF × Labor`}
                   </div>
                 </div>
               </div>
@@ -1168,6 +1207,7 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -1211,10 +1251,12 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                     Auto — Next Open (Slot #{nextTargetIdx + 1})
                   </option>
                   {state.useTypes.map((s, i) => {
-                    const a = FACILITY_ARCHETYPES[s.type] || FACILITY_ARCHETYPES.Commercial_Office;
+                    const a = FACILITY_ARCHETYPES[s.type] as
+                      | (typeof FACILITY_ARCHETYPES)[keyof typeof FACILITY_ARCHETYPES]
+                      | undefined;
                     return (
                       <option key={s.id} value={i}>
-                        Slot #{s.id} ({s.active && s.gsf > 0 ? `${a.shortCode} · ${s.gsf.toLocaleString()} SF` : 'Open'})
+                        Slot #{s.id} ({!a ? `Unknown type ${s.type}` : s.active && s.gsf > 0 ? `${a.shortCode} · ${s.gsf.toLocaleString()} SF` : 'Open'})
                       </option>
                     );
                   })}
@@ -1359,18 +1401,20 @@ export const IntakeTab: React.FC<IntakeTabProps> = ({
                           </td>
                           <td className="py-2.5 px-1.5 text-right font-mono tabular-nums whitespace-nowrap">
                             <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {formatCurrencyFull(stateAdj)}/SF
+                              {money(stateAdj)}/SF
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              US Base ${arch.baseCostSF}/SF
+                              {model.calculationBlocked ? `US Base ${arch.baseCostSF}/SF` : `US Base $${arch.baseCostSF}/SF`}
                             </div>
                           </td>
                           <td className="py-2.5 px-1.5 text-right font-mono tabular-nums whitespace-nowrap">
                             <div className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              +${arch.defaultRevPerSFAnnual}/SF/yr
+                              {model.calculationBlocked ? `+${arch.defaultRevPerSFAnnual}/SF/yr` : `+$${arch.defaultRevPerSFAnnual}/SF/yr`}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              -${arch.defaultOpExPerSFAnnual} OpEx · -${arch.maintenanceSFAnnual} Maint
+                              {model.calculationBlocked
+                                ? `-${arch.defaultOpExPerSFAnnual} OpEx · -${arch.maintenanceSFAnnual} Maint`
+                                : `-$${arch.defaultOpExPerSFAnnual} OpEx · -$${arch.maintenanceSFAnnual} Maint`}
                             </div>
                           </td>
                           <td className="py-2.5 pl-1.5 text-right whitespace-nowrap">

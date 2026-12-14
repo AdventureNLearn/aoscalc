@@ -7,13 +7,12 @@ import {
   USE_TYPE_SECTORS,
 } from '../data/archetypes';
 import { US_COMPLIANCE_LIBRARY } from '../data/complianceLibrary';
-import { US_JURISDICTIONS } from '../data/jurisdictions';
 import {
   expandComplianceArchetypes,
   getStateBlueprintChecks,
   getStateCloseoutGates,
 } from './complianceCrossRef';
-import { ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj';
+import { jurisdictionForCode, ResolvedLocalJurisdiction, resolveLocalJurisdiction } from './localAhj';
 import {
   CSIDivisionKey,
   FacilityArchetype,
@@ -22,6 +21,7 @@ import {
   USJurisdiction,
   UseTypeSlot,
 } from '../types/project';
+import { collectInputErrors } from './validateProject';
 
 export interface ArchetypeCsiDriver {
   key: CSIDivisionKey;
@@ -31,12 +31,22 @@ export interface ArchetypeCsiDriver {
   sharePct: number;
 }
 
+const archetypeWeightCache = new Map<string, { total: number }>();
+
+function archetypeWeightTotal(archetype: FacilityArchetype): number {
+  const cached = archetypeWeightCache.get(archetype.key);
+  if (cached) return cached.total;
+  const { d01: _ignored, ...filteredWeights } = archetype.weights;
+  const total = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+  archetypeWeightCache.set(archetype.key, { total });
+  return total;
+}
+
 export function getTopCsiDriversForArchetype(
   archetype: FacilityArchetype,
   limit = 4
 ): ArchetypeCsiDriver[] {
-  const { d01: _ignored, ...filteredWeights } = archetype.weights;
-  const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+  const weightTotal = archetypeWeightTotal(archetype);
   return CSI_DIVISIONS_META.filter((div) => div.key !== 'd01')
     .map((div) => ({
       key: div.key,
@@ -111,10 +121,10 @@ export interface MonthlyProjectionRow {
   maintenanceCost: number;
   capExReserve: number;
   netOperatingIncome: number;
-  debtService: number;
-  netCashFlow: number;
-  cumulativeCashFlow: number;
-  dscr: number;
+  debtService: number | null;
+  netCashFlow: number | null;
+  cumulativeCashFlow: number | null;
+  dscr: number | null;
   slotBreakdown: Record<
     number,
     {
@@ -149,11 +159,13 @@ export interface ComputedProjectModel {
   gcFee: number;
   insuranceAndBonding: number;
   stateSalesTaxAllowance: number;
+  taxableMaterialShare: number;
   designContingency: number;
   constContingency: number;
   ownerContingency: number;
   ownerReserve: number;
   escalationAllowance: number;
+  effectiveEscalationPct: number;
   approvedChangeOrdersTotal: number;
   approvedChangeOrderDays: number;
   totalHardCost: number;
@@ -172,8 +184,8 @@ export interface ComputedProjectModel {
   totalDevelopmentCost: number;
   sponsorEquityAmount: number;
   drawSchedule: DrawScheduleRow[];
-  monthlyPermanentDebtService: number;
-  annualPermanentDebtService: number;
+  monthlyPermanentDebtService: number | null;
+  annualPermanentDebtService: number | null;
   // Engineering & Civil / Stormwater / Irrigation
   buildingHeightFt: number;
   footprintSF: number;
@@ -242,8 +254,8 @@ export interface ComputedProjectModel {
     maintenance: number;
     capEx: number;
     noi: number;
-    debtService: number;
-    netCashFlow: number;
+    debtService: number | null;
+    netCashFlow: number | null;
   };
   year2Summary: {
     grossPotentialRev: number;
@@ -252,15 +264,19 @@ export interface ComputedProjectModel {
     maintenance: number;
     capEx: number;
     noi: number;
-    debtService: number;
-    netCashFlow: number;
+    debtService: number | null;
+    netCashFlow: number | null;
   };
   twoYearCumulativeNOI: number;
   breakevenMonth: number | null;
   stabilizedYieldOnCostPct: number;
-  year2DSCR: number;
+  year2DSCR: number | null;
   hasDebtService: boolean;
-  impliedStabilizedValue: number;
+  impliedStabilizedValue: number | null;
+  inputErrors: string[];
+  fieldErrors: Record<string, string>;
+  blockingErrors: string[];
+  calculationBlocked: boolean;
   // Readiness & Quality Metrics
   redlineOpenCostImpact: number;
   redlineScheduleImpactDays: number;
@@ -276,8 +292,202 @@ export interface ComputedProjectModel {
   complianceScorePct: number;
 }
 
+function buildDrawSchedule(
+  totalToDraw: number,
+  equityBudget: number,
+  mezzBudget: number,
+  constMonths: number,
+  seniorRatePct: number,
+  mezzRatePct: number,
+  accrueMezz: boolean
+): { drawSchedule: DrawScheduleRow[]; constructionInterestReserve: number } {
+  const rawWeights: number[] = [];
+  for (let m = 1; m <= constMonths; m++) {
+    const x = (m - 0.5) / constMonths;
+    rawWeights.push(Math.sin(Math.PI * x) + 0.18);
+  }
+  const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
+  const drawSchedule: DrawScheduleRow[] = [];
+  let cumPct = 0;
+  let cumSeniorDebt = 0;
+  let cumMezzDebt = 0;
+  let interestCents = 0;
+  let equityRemainingCents = toCents(equityBudget);
+  let mezzRemainingCents = toCents(mezzBudget);
+  let drawnCents = 0;
+  const targetCents = toCents(totalToDraw);
+
+  for (let m = 1; m <= constMonths; m++) {
+    const frac = rawWeights[m - 1] / sumW;
+    cumPct = Math.min(100, cumPct + frac * 100);
+    let monthlyCents = toCents(totalToDraw * frac);
+    if (m === constMonths) monthlyCents = targetCents - drawnCents;
+    drawnCents += monthlyCents;
+
+    const equityCents = Math.min(equityRemainingCents, Math.max(0, monthlyCents));
+    equityRemainingCents -= equityCents;
+    let rem = monthlyCents - equityCents;
+    const mezzCents = Math.min(mezzRemainingCents, Math.max(0, rem));
+    mezzRemainingCents -= mezzCents;
+    rem -= mezzCents;
+    const seniorCents = Math.max(0, rem);
+    cumSeniorDebt = fromCents(toCents(cumSeniorDebt) + seniorCents);
+    if (accrueMezz) cumMezzDebt = fromCents(toCents(cumMezzDebt) + mezzCents);
+
+    const monthlySeniorInterest = roundCents(cumSeniorDebt * (seniorRatePct / 100 / 12));
+    const monthlyMezzInterest = accrueMezz
+      ? roundCents(cumMezzDebt * (Math.max(0, mezzRatePct) / 100 / 12))
+      : 0;
+    const monthlyInterest = sumMoney([monthlySeniorInterest, monthlyMezzInterest]);
+    interestCents += toCents(monthlyInterest);
+
+    drawSchedule.push({
+      month: m,
+      pctComplete: cumPct,
+      monthlyDraw: fromCents(monthlyCents),
+      equityFunded: fromCents(equityCents),
+      grantOrMezzFunded: fromCents(mezzCents),
+      seniorDebtFunded: fromCents(seniorCents),
+      cumulativeSeniorDebt: cumSeniorDebt,
+      monthlyInterest,
+    });
+  }
+
+  return {
+    drawSchedule,
+    constructionInterestReserve: fromCents(interestCents),
+  };
+}
+
+function unitFinancingLoad(input: {
+  seniorShare: number;
+  mezzShare: number;
+  seniorRatePct: number;
+  mezzRatePct: number;
+  originationFeePct: number;
+  constMonths: number;
+  accrueMezz: boolean;
+}): number {
+  const equityShare = Math.max(0, 1 - input.seniorShare - input.mezzShare);
+  const weights: number[] = [];
+  for (let m = 1; m <= input.constMonths; m++) {
+    const x = (m - 0.5) / input.constMonths;
+    weights.push(Math.sin(Math.PI * x) + 0.18);
+  }
+  const sumW = weights.reduce((a, b) => a + b, 0) || 1;
+  let equityLeft = equityShare;
+  let mezzLeft = input.mezzShare;
+  let cumSenior = 0;
+  let cumMezz = 0;
+  let drawn = 0;
+  let interest = 0;
+  for (let m = 1; m <= input.constMonths; m++) {
+    let draw = weights[m - 1] / sumW;
+    if (m === input.constMonths) draw = 1 - drawn;
+    drawn += draw;
+    const equityFunded = Math.min(equityLeft, Math.max(0, draw));
+    equityLeft -= equityFunded;
+    let rem = draw - equityFunded;
+    const mezzFunded = Math.min(mezzLeft, Math.max(0, rem));
+    mezzLeft -= mezzFunded;
+    rem -= mezzFunded;
+    cumSenior += Math.max(0, rem);
+    if (input.accrueMezz) cumMezz += mezzFunded;
+    interest +=
+      cumSenior * (input.seniorRatePct / 100 / 12) +
+      cumMezz * (input.mezzRatePct / 100 / 12);
+  }
+  const origination = input.seniorShare * (Math.max(0, input.originationFeePct) / 100);
+  return interest + origination;
+}
+
+function solveCapitalStack(input: {
+  preFinanceCost: number;
+  seniorPct: number;
+  mezzPct: number;
+  seniorRatePct: number;
+  mezzRatePct: number;
+  originationFeePct: number;
+  constMonths: number;
+  accrueMezz: boolean;
+}): {
+  seniorDebtAmount: number;
+  mezzOrGrantAmount: number;
+  sponsorEquityAmount: number;
+  originationFees: number;
+  constructionInterestReserve: number;
+  totalDevelopmentCost: number;
+  drawSchedule: DrawScheduleRow[];
+  unsolvable: boolean;
+} {
+  // Issues/Problems Found: Draws were rounded on the pre-financing cost, so the draw total was not the development cost and sources, uses, and draws could miss by a cent.
+  // Fix/Solution Applied: Interest and origination are linear in total cost, so one unit draw gives the load factor k and total cost is pre-financing / (1 - k). Any leftover cent is booked to interest. (Batboy_Supreme)
+  const seniorPct = Math.min(95, Math.max(0, input.seniorPct));
+  const mezzPct = Math.min(Math.max(0, 100 - seniorPct), Math.max(0, input.mezzPct));
+  const seniorShare = seniorPct / 100;
+  const mezzShare = mezzPct / 100;
+  const empty = {
+    seniorDebtAmount: 0,
+    mezzOrGrantAmount: 0,
+    sponsorEquityAmount: 0,
+    originationFees: 0,
+    constructionInterestReserve: 0,
+    totalDevelopmentCost: 0,
+    drawSchedule: [] as DrawScheduleRow[],
+    unsolvable: false,
+  };
+  const preCents = toCents(input.preFinanceCost);
+  if (preCents <= 0) return empty;
+
+  const k = unitFinancingLoad({
+    seniorShare,
+    mezzShare,
+    seniorRatePct: input.seniorRatePct,
+    mezzRatePct: input.mezzRatePct,
+    originationFeePct: input.originationFeePct,
+    constMonths: input.constMonths,
+    accrueMezz: input.accrueMezz,
+  });
+  if (!Number.isFinite(k) || k >= 1) {
+    return { ...empty, unsolvable: true };
+  }
+
+  const tdcCents = toCents(fromCents(preCents) / (1 - k));
+  let seniorCents = toCents(fromCents(tdcCents) * seniorShare);
+  let mezzCents = toCents(fromCents(tdcCents) * mezzShare);
+  if (seniorCents + mezzCents > tdcCents) mezzCents = tdcCents - seniorCents;
+  const equityCents = tdcCents - seniorCents - mezzCents;
+  const originationCents = toCents(fromCents(seniorCents) * (Math.max(0, input.originationFeePct) / 100));
+  const sim = buildDrawSchedule(
+    fromCents(tdcCents),
+    fromCents(equityCents),
+    fromCents(mezzCents),
+    input.constMonths,
+    input.seniorRatePct,
+    input.mezzRatePct,
+    input.accrueMezz
+  );
+  const targetInterestCents = tdcCents - preCents - originationCents;
+  const interestDrift = targetInterestCents - toCents(sim.constructionInterestReserve);
+  if (sim.drawSchedule.length > 0 && interestDrift !== 0) {
+    const last = sim.drawSchedule[sim.drawSchedule.length - 1];
+    last.monthlyInterest = fromCents(toCents(last.monthlyInterest) + interestDrift);
+  }
+  return {
+    seniorDebtAmount: fromCents(seniorCents),
+    mezzOrGrantAmount: fromCents(mezzCents),
+    sponsorEquityAmount: fromCents(equityCents),
+    originationFees: fromCents(originationCents),
+    constructionInterestReserve: fromCents(targetInterestCents),
+    totalDevelopmentCost: fromCents(tdcCents),
+    drawSchedule: sim.drawSchedule,
+    unsolvable: false,
+  };
+}
+
 export function calculateProjectModel(state: ProjectState): ComputedProjectModel {
-  const jurisdiction = US_JURISDICTIONS[state.stateCode] || US_JURISDICTIONS.TX;
+  const { inputErrors, fieldErrors, blockingErrors } = collectInputErrors(state);
+  const jurisdiction = jurisdictionForCode(state.stateCode).jurisdiction;
   const localContext = resolveLocalJurisdiction(state);
   const blendedLocationFactor =
     localContext.effectiveCci * 0.58 + localContext.effectiveLabor * 0.42;
@@ -302,8 +512,11 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   const activeSlots: EnrichedUseSlot[] = state.useTypes
     .filter((u) => u.active && Number(u.gsf) > 0)
-    .map((slot) => {
-      const archetype = FACILITY_ARCHETYPES[slot.type] || FACILITY_ARCHETYPES.Commercial_Office;
+    .flatMap((slot) => {
+      // Issues/Problems Found: An unknown use type was silently calculated as a commercial office.
+      // Fix/Solution Applied: Skip that scope and report it as an input error instead of substituting office. (Batboy_Supreme)
+      const archetype = FACILITY_ARCHETYPES[slot.type];
+      if (!archetype) return [];
       const gsf = Math.max(0, Number(slot.gsf) || 0);
       const nsf = gsf * archetype.efficiencyRatio;
       const occupants = Math.ceil(gsf / Math.max(1, archetype.occupantLoadFactor));
@@ -337,8 +550,9 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       // Distribute across CSI divisions 02-40 using archetype weights (excluding d01 General Conditions
       // because Division 01 General Conditions is intentionally excluded from directTradeSubtotal
       // as it is computed once via gcConditions = directTradeSubtotal * (gcConditionsPct / 100))
-      const { d01: _ignored, ...filteredWeights } = archetype.weights;
-      const weightTotal = Object.values(filteredWeights).reduce((a, b) => a + b, 0) || 100;
+      // Issues/Problems Found: Each active use recomputed the same archetype weight total.
+      // Fix/Solution Applied: Cache the Division 02–40 weight total per archetype. The shares are unchanged. (Batboy_Supreme)
+      const weightTotal = archetypeWeightTotal(archetype);
       CSI_DIVISIONS_META.forEach((div) => {
         if (div.key === 'd01') {
           csiTotalsMap.d01 = 0;
@@ -365,7 +579,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
           ? Number(slot.customMaintSF)
           : archetype.maintenanceSFAnnual;
 
-      return {
+      return [{
         ...slot,
         gsf,
         archetype,
@@ -384,7 +598,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
         effectiveRevRateSF,
         effectiveOpExSF,
         effectiveMaintSF,
-      };
+      }];
     });
 
   CSI_DIVISIONS_META.forEach((d) => {
@@ -484,9 +698,21 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const ownerContingency = roundCents(
     contingencyBase * (Math.max(0, state.ownerContingencyPct) / 100)
   );
-  const escalationAllowance = roundCents(
-    contingencyBase * (Math.max(0, state.escalationPct) / 100)
+  // Issues/Problems Found: Escalation was a flat percent of cost, so a 6-month job and a 48-month job got the same allowance.
+  // Fix/Solution Applied: Compound the annual escalation rate to the midpoint of the construction duration. (Batboy_Supreme)
+  const escalationAnnual = Math.max(0, Number(state.escalationPct) || 0) / 100;
+  // Issues/Problems Found: Approved change-order days were stored and then ignored by the draw schedule and by escalation.
+  // Fix/Solution Applied: Add those days, at 30 days per month, to the duration used for escalation and the draw schedule. (Batboy_Supreme)
+  const approvedScheduleDays = (state.changeOrders || [])
+    .filter((c) => c.status === 'Approved')
+    .reduce((sum, c) => sum + (Number(c.daysAdded) || 0), 0);
+  const scheduledMonths = Math.max(
+    3,
+    Math.min(72, Math.round((Number(state.constMonths) || 24) + approvedScheduleDays / 30))
   );
+  const midpointYears = scheduledMonths / 24;
+  const escalationFactor = Math.pow(1 + escalationAnnual, midpointYears) - 1;
+  const escalationAllowance = roundCents(contingencyBase * escalationFactor);
 
   const approvedCOs = state.changeOrders.filter((c) => c.status === 'Approved');
   const approvedChangeOrdersTotal = roundCents(
@@ -523,22 +749,20 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const totalSoftCost = roundCents(aeFees + permitsAndInspections + developerFee);
 
   // Capital Stack & S-Curve Construction Draw Schedule
+  // Issues/Problems Found: A non-numeric land, FF&E, or reserve amount became NaN and then a $0 development cost.
+  // Fix/Solution Applied: Use the amount only when it is a finite number. Otherwise the project is blocked and that zero is not a price. (Batboy_Supreme)
+  const finiteMoney = (value: unknown) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
+  };
   const preFinanceCost = roundCents(
-    Math.max(0, Number(state.landCost)) +
+    finiteMoney(state.landCost) +
       totalHardCost +
       ownerReserve +
       totalSoftCost +
-      Math.max(0, Number(state.ffeCost)) +
-      Math.max(0, Number(state.operatingReserve))
+      finiteMoney(state.ffeCost) +
+      finiteMoney(state.operatingReserve)
   );
-
-  const seniorShare = Math.min(95, Math.max(0, Number(state.seniorDebtPct))) / 100;
-  const mezzShare =
-    Math.min(100 - seniorShare * 100, Math.max(0, Number(state.mezzOrGrantPct))) / 100;
-  const equityShare = Math.max(0, 1 - seniorShare - mezzShare);
-
-  const seniorDebtAmount = roundCents(preFinanceCost * seniorShare);
-  const mezzOrGrantAmount = roundCents(preFinanceCost * mezzShare);
 
   const effectiveSeniorRatePct =
     state.fundingMode === 'PUBLIC_BOND'
@@ -550,96 +774,60 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       ? Math.max(3.1, Number(state.permRatePct) - 1.75)
       : Math.max(0, Number(state.permRatePct));
 
-  const constMonths = Math.max(3, Math.min(72, Math.round(Number(state.constMonths) || 24)));
+  const constMonths = scheduledMonths;
 
-  // Generate S-curve weights across constMonths
-  const rawWeights: number[] = [];
-  for (let m = 1; m <= constMonths; m++) {
-    const x = (m - 0.5) / constMonths;
-    const w = Math.sin(Math.PI * x) + 0.18;
-    rawWeights.push(w);
+  // Issues/Problems Found: The loan was sized on cost before financing, and construction interest was left for equity to fund, so a 62% LTC label was really about 58% of total development cost.
+  // Fix/Solution Applied: Solve interest and origination inside total development cost and size senior and mezzanine debt on that total. Mezzanine interest still accrues on a private loan. (Batboy_Supreme)
+  const capitalStack = solveCapitalStack({
+    preFinanceCost,
+    seniorPct: Number(state.seniorDebtPct) || 0,
+    mezzPct: Number(state.mezzOrGrantPct) || 0,
+    seniorRatePct: effectiveSeniorRatePct,
+    mezzRatePct: Math.max(0, Number(state.mezzRatePct) || 0),
+    originationFeePct: Math.max(0, Number(state.originationFeePct) || 0),
+    constMonths,
+    accrueMezz: state.fundingMode === 'PRIVATE_LOAN',
+  });
+  if (capitalStack.unsolvable) {
+    const message = 'Financing cost cannot be solved because interest and fees consume the whole project cost.';
+    inputErrors.push(message);
+    blockingErrors.push(message);
+    fieldErrors.seniorRatePct = 'Financing cost cannot be solved at these rates and term.';
   }
-  const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
-
-  const drawSchedule: DrawScheduleRow[] = [];
-  let cumPct = 0;
-  let cumSeniorDebt = 0;
-  let cumMezzDebt = 0;
-  let constructionInterestReserve = 0;
-  let equityRemaining = roundCents(preFinanceCost * equityShare);
-  let mezzRemaining = roundCents(mezzOrGrantAmount);
-  let totalDrawnSoFar = 0;
-  const targetPreFinance = roundCents(preFinanceCost);
-
-  for (let m = 1; m <= constMonths; m++) {
-    const frac = rawWeights[m - 1] / sumW;
-    cumPct = Math.min(100, cumPct + frac * 100);
-    let monthlyDraw = roundCents(preFinanceCost * frac);
-    if (m === constMonths) {
-      monthlyDraw = roundCents(targetPreFinance - totalDrawnSoFar);
-    }
-    totalDrawnSoFar = roundCents(totalDrawnSoFar + monthlyDraw);
-
-    // Equity funds first, then Grant/Mezz, then Senior Debt
-    const equityFunded = roundCents(Math.min(equityRemaining, monthlyDraw));
-    equityRemaining = roundCents(Math.max(0, equityRemaining - equityFunded));
-
-    const remAfterEq = roundCents(monthlyDraw - equityFunded);
-    const grantOrMezzFunded = roundCents(Math.min(mezzRemaining, remAfterEq));
-    mezzRemaining = roundCents(Math.max(0, mezzRemaining - grantOrMezzFunded));
-
-    const seniorDebtFunded = roundCents(Math.max(0, remAfterEq - grantOrMezzFunded));
-    cumSeniorDebt = roundCents(cumSeniorDebt + seniorDebtFunded);
-
-    if (state.fundingMode === 'PRIVATE_LOAN') {
-      cumMezzDebt = roundCents(cumMezzDebt + grantOrMezzFunded);
-    }
-
-    const monthlySeniorInterest = roundCents(cumSeniorDebt * (effectiveSeniorRatePct / 100 / 12));
-    const monthlyMezzInterest =
-      state.fundingMode === 'PRIVATE_LOAN'
-        ? roundCents(cumMezzDebt * (Math.max(0, state.mezzRatePct) / 100 / 12))
-        : 0;
-    const monthlyInterest = roundCents(monthlySeniorInterest + monthlyMezzInterest);
-    constructionInterestReserve = roundCents(constructionInterestReserve + monthlyInterest);
-
-    drawSchedule.push({
-      month: m,
-      pctComplete: cumPct,
-      monthlyDraw,
-      equityFunded,
-      grantOrMezzFunded,
-      seniorDebtFunded,
-      cumulativeSeniorDebt: cumSeniorDebt,
-      monthlyInterest,
-    });
-  }
-  constructionInterestReserve = roundCents(constructionInterestReserve);
-
-  const originationFees = seniorDebtAmount * (Math.max(0, state.originationFeePct) / 100);
-  const totalDevelopmentCost =
-    preFinanceCost + constructionInterestReserve + originationFees;
-  const sponsorEquityAmount = Math.max(
-    0,
-    totalDevelopmentCost - seniorDebtAmount - mezzOrGrantAmount
-  );
+  const calculationBlocked = blockingErrors.length > 0;
+  const seniorDebtAmount = capitalStack.seniorDebtAmount;
+  const mezzOrGrantAmount = capitalStack.mezzOrGrantAmount;
+  const sponsorEquityAmount = capitalStack.sponsorEquityAmount;
+  const originationFees = capitalStack.originationFees;
+  const constructionInterestReserve = capitalStack.constructionInterestReserve;
+  const totalDevelopmentCost = capitalStack.totalDevelopmentCost;
+  const drawSchedule = capitalStack.drawSchedule;
 
   // Permanent Takeout Debt Service
   const rPermMonth = effectivePermRatePct / 100 / 12;
-  const nPermMonths = Math.max(1, Number(state.permAmortYrs) || 30) * 12;
-  const monthlySeniorDebtService =
-    seniorDebtAmount > 0
-      ? rPermMonth > 0
-        ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
-          (Math.pow(1 + rPermMonth, nPermMonths) - 1)
-        : seniorDebtAmount / nPermMonths
-      : 0;
-  const monthlyMezzDebtService =
-    state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
-      ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
-      : 0;
-  const monthlyPermanentDebtService = monthlySeniorDebtService + monthlyMezzDebtService;
-  const annualPermanentDebtService = monthlyPermanentDebtService * 12;
+  const amortRaw = Number(state.permAmortYrs);
+  // Issues/Problems Found: A zero or blank amortization was replaced with 30 years, and a negative term was clamped to one month.
+  // Fix/Solution Applied: Leave monthly debt service, annual debt service, and DSCR unset when the term is not a positive number. There is no fallback term. (Batboy_Supreme)
+  const amortBlocked = !Number.isFinite(amortRaw) || amortRaw <= 0;
+  let monthlyPermanentDebtService: number | null = null;
+  let annualPermanentDebtService: number | null = null;
+  if (!amortBlocked) {
+    const nPermMonths = amortRaw * 12;
+    const monthlySeniorDebtService =
+      seniorDebtAmount > 0
+        ? rPermMonth > 0
+          ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
+            (Math.pow(1 + rPermMonth, nPermMonths) - 1)
+          : seniorDebtAmount / nPermMonths
+        : 0;
+    const monthlyMezzDebtService =
+      state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
+        ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
+        : 0;
+    const monthlyDebtCents = toCents(monthlySeniorDebtService + monthlyMezzDebtService);
+    monthlyPermanentDebtService = fromCents(monthlyDebtCents);
+    annualPermanentDebtService = fromCents(monthlyDebtCents * 12);
+  }
 
   // Engineering, Egress, Civil Stormwater & Irrigation
   const buildingHeightFt =
@@ -654,23 +842,32 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const minExitsRequired =
     totalOccupants > 1000 ? 4 : totalOccupants > 500 ? 3 : totalOccupants > 0 ? 2 : 0;
 
-  const estParkingStalls = Math.ceil((totalBuildingGSF / 1000) * 2.8);
-  const adaParkingTotal =
-    estParkingStalls > 0 ? Math.max(1, Math.ceil(estParkingStalls * 0.04)) : 0;
-  const adaVanSpaces = adaParkingTotal > 0 ? Math.max(1, Math.ceil(adaParkingTotal / 6)) : 0;
+  // Issues/Problems Found: Accessible parking was a flat 4% of all stalls, which does not match ADA 2010 Table 208.2 and was not counted per facility.
+  // Fix/Solution Applied: Estimate stalls for each building use, apply Table 208.2 to that facility, and add one van space for every six accessible spaces. (Batboy_Supreme)
+  let adaParkingTotal = 0;
+  let adaVanSpaces = 0;
+  for (const slot of activeSlots) {
+    if (slot.archetype.isCivilInfrastructure) continue;
+    const stalls = slot.gsf > 0 ? Math.ceil((slot.gsf / 1000) * 2.8) : 0;
+    const ada = adaAccessibleSpaces(stalls);
+    adaParkingTotal += ada.accessible;
+    adaVanSpaces += ada.van;
+  }
 
-  const imperviousAreaSF =
-    Math.max(0, state.lotAreaSF) * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
+  // Issues/Problems Found: A non-numeric site area made stormwater flow NaN.
+  // Fix/Solution Applied: Treat a non-numeric lot area as zero before the runoff math. (Batboy_Supreme)
+  const lotAreaSF = Math.max(0, Number.isFinite(Number(state.lotAreaSF)) ? Number(state.lotAreaSF) : 0);
+  const imperviousPct = Math.min(100, Math.max(0, Number.isFinite(Number(state.imperviousPct)) ? Number(state.imperviousPct) : 0));
+  const imperviousAreaSF = lotAreaSF * (imperviousPct / 100);
   const imperviousAcres = imperviousAreaSF / 43560;
-  const runoffCoefficientC =
-    0.15 + 0.75 * (Math.min(100, Math.max(0, state.imperviousPct)) / 100);
-  const peakStormwaterCFS =
-    runoffCoefficientC *
-    Math.max(0.1, state.designRainfallInHr) *
-    (Math.max(0, state.lotAreaSF) / 43560);
+  const runoffCoefficientC = 0.15 + 0.75 * (imperviousPct / 100);
+  const designRain = Number.isFinite(Number(state.designRainfallInHr))
+    ? Math.max(0.1, Number(state.designRainfallInHr))
+    : 0.1;
+  const peakStormwaterCFS = runoffCoefficientC * designRain * (lotAreaSF / 43560);
   const requiredDetentionCF = peakStormwaterCFS * 3600 * 0.38;
   const requiredDetentionGallons = requiredDetentionCF * 7.48052;
-  const npdesPermitRequired = state.lotAreaSF >= 43560;
+  const npdesPermitRequired = lotAreaSF >= 43560;
 
   const weeklyIrrigationGallons =
     Math.max(0, state.irrigatedLandscapeSF) * 0.623 * 1.25;
@@ -725,9 +922,18 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const tradeBreakdowns = TRADES_MASTER_LIST.map((t) => {
     const totalBudget = roundCents(t.csiKeys.reduce((s, k) => s + (csiTotalsMap[k] || 0), 0));
     const adjustedCrewRateHr = t.baseCrewRateHr * localContext.effectiveLabor;
-    const laborAmount = roundCents(totalBudget * (t.laborSharePct / 100));
-    const materialAmount = roundCents(totalBudget * (t.materialSharePct / 100));
-    const equipmentAmount = roundCents(totalBudget * (t.equipmentSharePct / 100));
+    // Issues/Problems Found: Labor, material, and equipment were each rounded, so the three lines could miss the trade budget by a cent.
+    // Fix/Solution Applied: Put the leftover cent on the largest of the three lines. (Batboy_Supreme)
+    let laborAmount = roundCents(totalBudget * (t.laborSharePct / 100));
+    let materialAmount = roundCents(totalBudget * (t.materialSharePct / 100));
+    let equipmentAmount = roundCents(totalBudget * (t.equipmentSharePct / 100));
+    const splitDrift = toCents(totalBudget) - toCents(laborAmount) - toCents(materialAmount) - toCents(equipmentAmount);
+    if (splitDrift !== 0) {
+      const largest = Math.max(laborAmount, materialAmount, equipmentAmount);
+      if (largest === laborAmount) laborAmount = fromCents(toCents(laborAmount) + splitDrift);
+      else if (largest === materialAmount) materialAmount = fromCents(toCents(materialAmount) + splitDrift);
+      else equipmentAmount = fromCents(toCents(equipmentAmount) + splitDrift);
+    }
     const estCrewHours = adjustedCrewRateHr > 0 ? laborAmount / adjustedCrewRateHr : 0;
 
     const matchingBids = awardedBids.filter((b) => b.tradeCode === t.tradeCode);
@@ -771,8 +977,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
 
   // Facility Asset Lifecycle CapEx Schedule
   const capExSchedule = CAPEX_ASSET_CLASSES.map((c) => {
-    const replacementCost = totalHardCost * (c.shareOfHardCostPct / 100);
-    const annualReserve = replacementCost / Math.max(1, c.usefulLifeYears);
+    const replacementCost = roundCents(totalHardCost * (c.shareOfHardCostPct / 100));
+    const annualReserve = roundCents(replacementCost / Math.max(1, c.usefulLifeYears));
     return {
       id: c.id,
       assetClass: c.assetClass,
@@ -782,11 +988,16 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       pmFrequency: c.pmFrequency,
     };
   });
-  const annualCapExReserveTotal = capExSchedule.reduce((s, c) => s + c.annualReserve, 0);
+  // Issues/Problems Found: Capital-reserve lines were fractional, so a year of monthly reserves did not add back to the annual reserve.
+  // Fix/Solution Applied: Round each reserve to the cent, then put the leftover cents on the last month of each year. (Batboy_Supreme)
+  const annualCapExReserveTotal = sumMoney(capExSchedule.map((c) => c.annualReserve));
+  const annualCapExCents = toCents(annualCapExReserveTotal);
+  const capExMonthlyCents = Math.trunc(annualCapExCents / 12);
+  const capExRemainderCents = annualCapExCents - capExMonthlyCents * 12;
 
   // 24-Month Operations, Maintenance & Financial Projection
   const months24: MonthlyProjectionRow[] = [];
-  let cumulativeCashFlow = 0;
+  let cumulativeCashFlow: number | null = 0;
 
   for (let m = 1; m <= 24; m++) {
     const year: 1 | 2 = m <= 12 ? 1 : 2;
@@ -809,23 +1020,27 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
       );
       weightedOccSum += occPct * slot.gsf;
 
-      const potRev = ((slot.nsf * slot.effectiveRevRateSF) / 12) * revEscalation;
-      const effRev = potRev * (occPct / 100);
-      const opEx =
+      // Issues/Problems Found: Monthly revenue, operating cost, and maintenance were summed from fractional cents, so the year did not equal the months.
+      // Fix/Solution Applied: Round each slot line to the cent before it is added into the month. (Batboy_Supreme)
+      const potRev = roundCents(((slot.nsf * slot.effectiveRevRateSF) / 12) * revEscalation);
+      const effRev = roundCents(potRev * (occPct / 100));
+      const opEx = roundCents(
         ((slot.gsf * slot.effectiveOpExSF) / 12) *
-        (0.65 + 0.35 * (occPct / 100)) *
-        opExEscalation *
-        localContext.effectiveCci;
-      const maint =
+          (0.65 + 0.35 * (occPct / 100)) *
+          opExEscalation *
+          localContext.effectiveCci
+      );
+      const maint = roundCents(
         ((slot.gsf * slot.effectiveMaintSF) / 12) *
-        postWarrantyMult *
-        opExEscalation *
-        localContext.effectiveLabor;
+          postWarrantyMult *
+          opExEscalation *
+          localContext.effectiveLabor
+      );
 
-      grossPotentialRevenue += potRev;
-      effectiveGrossIncome += effRev;
-      operatingExpenses += opEx;
-      maintenanceCost += maint;
+      grossPotentialRevenue = sumMoney([grossPotentialRevenue, potRev]);
+      effectiveGrossIncome = sumMoney([effectiveGrossIncome, effRev]);
+      operatingExpenses = sumMoney([operatingExpenses, opEx]);
+      maintenanceCost = sumMoney([maintenanceCost, maint]);
 
       slotBreakdown[slot.id] = {
         occupancyPct: occPct,
@@ -837,14 +1052,27 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     });
 
     const blendedOccupancyPct = totalGSF > 0 ? weightedOccSum / totalGSF : 0;
-    const capExReserve = annualCapExReserveTotal / 12;
-    const netOperatingIncome =
-      effectiveGrossIncome - operatingExpenses - maintenanceCost - capExReserve;
+    const capExReserve = fromCents(
+      capExMonthlyCents + (m === 12 || m === 24 ? capExRemainderCents : 0)
+    );
+    // Issues/Problems Found: The capital reserve was deducted inside NOI, and exit value was a gross cap rate with no sale cost.
+    // Fix/Solution Applied: NOI is income after operating expenses and maintenance. The reserve and debt service come off below NOI, and sale cost comes off the cap-rate value. (Batboy_Supreme)
+    const netOperatingIncome = sumMoney([
+      effectiveGrossIncome,
+      -operatingExpenses,
+      -maintenanceCost,
+    ]);
     const debtService = monthlyPermanentDebtService;
-    const netCashFlow = netOperatingIncome - debtService;
-    cumulativeCashFlow += netCashFlow;
-    const hasDebtServiceMonthly = debtService > 0;
-    const dscr = hasDebtServiceMonthly ? netOperatingIncome / debtService : 0;
+    const netCashFlow =
+      debtService == null
+        ? null
+        : sumMoney([netOperatingIncome, -capExReserve, -debtService]);
+    cumulativeCashFlow =
+      netCashFlow == null || cumulativeCashFlow == null
+        ? null
+        : sumMoney([cumulativeCashFlow, netCashFlow]);
+    const dscr =
+      debtService == null ? null : debtService > 0 ? netOperatingIncome / debtService : 0;
 
     months24.push({
       month: m,
@@ -864,43 +1092,49 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     });
   }
 
-  const sumYear = (rows: MonthlyProjectionRow[]) =>
-    rows.reduce(
-      (acc, r) => ({
-        grossPotentialRev: acc.grossPotentialRev + r.grossPotentialRevenue,
-        egi: acc.egi + r.effectiveGrossIncome,
-        opEx: acc.opEx + r.operatingExpenses,
-        maintenance: acc.maintenance + r.maintenanceCost,
-        capEx: acc.capEx + r.capExReserve,
-        noi: acc.noi + r.netOperatingIncome,
-        debtService: acc.debtService + r.debtService,
-        netCashFlow: acc.netCashFlow + r.netCashFlow,
-      }),
-      {
-        grossPotentialRev: 0,
-        egi: 0,
-        opEx: 0,
-        maintenance: 0,
-        capEx: 0,
-        noi: 0,
-        debtService: 0,
-        netCashFlow: 0,
-      }
-    );
+  const sumYear = (rows: MonthlyProjectionRow[]) => ({
+    grossPotentialRev: sumMoney(rows.map((r) => r.grossPotentialRevenue)),
+    egi: sumMoney(rows.map((r) => r.effectiveGrossIncome)),
+    opEx: sumMoney(rows.map((r) => r.operatingExpenses)),
+    maintenance: sumMoney(rows.map((r) => r.maintenanceCost)),
+    capEx: sumMoney(rows.map((r) => r.capExReserve)),
+    noi: sumMoney(rows.map((r) => r.netOperatingIncome)),
+    debtService: rows.some((r) => r.debtService == null)
+      ? null
+      : sumMoney(rows.map((r) => r.debtService as number)),
+    netCashFlow: rows.some((r) => r.netCashFlow == null)
+      ? null
+      : sumMoney(rows.map((r) => r.netCashFlow as number)),
+  });
 
   const year1Summary = sumYear(months24.slice(0, 12));
   const year2Summary = sumYear(months24.slice(12, 24));
-  const twoYearCumulativeNOI = year1Summary.noi + year2Summary.noi;
+  const twoYearCumulativeNOI = sumMoney([year1Summary.noi, year2Summary.noi]);
 
-  const firstPos = months24.find((r) => r.netCashFlow >= 0);
+  // Issues/Problems Found: Breakeven was the first month with a positive cash flow, even when the project was still behind on a cumulative basis.
+  // Fix/Solution Applied: Breakeven is the first month whose cumulative cash flow is no longer negative. (Batboy_Supreme)
+  const firstPos = months24.find(
+    (r) => r.cumulativeCashFlow != null && r.cumulativeCashFlow >= 0
+  );
   const breakevenMonth = firstPos ? firstPos.month : null;
 
   const stabilizedYieldOnCostPct =
     totalDevelopmentCost > 0 ? (year2Summary.noi / totalDevelopmentCost) * 100 : 0;
-  const hasDebtService = annualPermanentDebtService > 0;
-  const year2DSCR = hasDebtService ? year2Summary.noi / annualPermanentDebtService : 0;
+  const hasDebtService = annualPermanentDebtService != null && annualPermanentDebtService > 0;
+  const year2DSCR =
+    annualPermanentDebtService == null
+      ? null
+      : hasDebtService
+        ? year2Summary.noi / annualPermanentDebtService
+        : 0;
+  const saleCostPct = Math.min(100, Math.max(0, Number(state.exitSaleCostPct) || 0));
+  // Issues/Problems Found: A 0% cap rate divided into nothing and the value was reported as $0.
+  // Fix/Solution Applied: Leave the value unset and keep the cap-rate error when the rate is not greater than zero. Sale cost is still deducted when the rate is valid. (Batboy_Supreme)
+  const capRate = Number(state.exitCapRatePct);
   const impliedStabilizedValue =
-    state.exitCapRatePct > 0 ? year2Summary.noi / (state.exitCapRatePct / 100) : 0;
+    Number.isFinite(capRate) && capRate > 0
+      ? roundCents((year2Summary.noi / (capRate / 100)) * (1 - saleCostPct / 100))
+      : null;
 
   // Readiness & Quality Metrics
   const openRedlines = state.redlines.filter((r) => r.status !== 'Closed');
@@ -1006,11 +1240,13 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     gcFee,
     insuranceAndBonding,
     stateSalesTaxAllowance,
+    taxableMaterialShare: effectiveMaterialShare,
     designContingency,
     constContingency,
     ownerContingency,
     ownerReserve,
     escalationAllowance,
+    effectiveEscalationPct: escalationFactor * 100,
     approvedChangeOrdersTotal,
     approvedChangeOrderDays,
     totalHardCost,
@@ -1073,6 +1309,10 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     year2DSCR,
     hasDebtService,
     impliedStabilizedValue,
+    inputErrors,
+    fieldErrors,
+    blockingErrors,
+    calculationBlocked,
     redlineOpenCostImpact,
     redlineScheduleImpactDays,
     blueprintCompletionPct,
@@ -1089,8 +1329,55 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   };
 }
 
+export function adaAccessibleSpaces(stalls: number): { accessible: number; van: number } {
+  const count = Math.max(0, Math.floor(Number(stalls) || 0));
+  if (count <= 0) return { accessible: 0, van: 0 };
+  let accessible: number;
+  if (count <= 25) accessible = 1;
+  else if (count <= 50) accessible = 2;
+  else if (count <= 75) accessible = 3;
+  else if (count <= 100) accessible = 4;
+  else if (count <= 150) accessible = 5;
+  else if (count <= 200) accessible = 6;
+  else if (count <= 300) accessible = 7;
+  else if (count <= 400) accessible = 8;
+  else if (count <= 500) accessible = 9;
+  else if (count <= 1000) accessible = Math.ceil(count * 0.02);
+  else accessible = 20 + Math.ceil((count - 1000) / 100);
+  return { accessible, van: Math.ceil(accessible / 6) };
+}
+
+export function toCents(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100);
+}
+
+export function fromCents(cents: number): number {
+  return cents / 100;
+}
+
 export function roundCents(n: number): number {
-  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+  return fromCents(toCents(n));
+}
+
+export function sumMoney(values: number[]): number {
+  let cents = 0;
+  for (const value of values) cents += toCents(value);
+  return fromCents(cents);
+}
+
+export function gatedAmount(
+  blocked: boolean,
+  errors: string[],
+  value: number | null | undefined,
+  format: (n: number) => string,
+  headline = false
+): string {
+  // Issues/Problems Found: A blocked project still printed dollar totals and ratios next to the error.
+  // Fix/Solution Applied: When the project is blocked, show the first blocking error on the headline total and a dash for every other money or ratio figure. (Batboy_Supreme)
+  if (blocked) return headline ? errors[0] || '—' : '—';
+  if (value == null || !Number.isFinite(value)) return '—';
+  return format(value);
 }
 
 export function formatCurrencyCompact(value: number): string {

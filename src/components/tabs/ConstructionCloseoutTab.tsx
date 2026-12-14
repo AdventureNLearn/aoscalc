@@ -4,6 +4,7 @@ import { TRADES_MASTER_LIST } from '../../data/archetypes';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { getStateCloseoutGates } from '../../engine/complianceCrossRef';
 import { ChangeOrderItem, ProjectState } from '../../types/project';
@@ -39,6 +40,8 @@ export const ConstructionCloseoutTab: React.FC<ConstructionCloseoutTabProps> = (
   model,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
   const [pcoTrade, setPcoTrade] = useState('TRD-05');
   const [pcoReason, setPcoReason] = useState('');
   const [pcoAmount, setPcoAmount] = useState(45000);
@@ -196,7 +199,7 @@ export const ConstructionCloseoutTab: React.FC<ConstructionCloseoutTabProps> = (
           </h2>
           <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
             Approved Total Flowing to Budget:{' '}
-            {formatCurrencyFull(model.approvedChangeOrdersTotal)}
+            {money(model.approvedChangeOrdersTotal)}
           </span>
         </div>
 
@@ -318,7 +321,7 @@ export const ConstructionCloseoutTab: React.FC<ConstructionCloseoutTabProps> = (
                   <td className="py-2 px-2 font-mono">{co.tradeCode}</td>
                   <td className="py-2 px-2 text-slate-800 dark:text-slate-200">{co.reason}</td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold">
-                    {formatCurrencyFull(co.amount)}
+                    {money(co.amount)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums">+{co.daysAdded}d</td>
                   <td className="py-2 px-2">
@@ -428,7 +431,7 @@ export const ConstructionCloseoutTab: React.FC<ConstructionCloseoutTabProps> = (
                 id="ret-pct"
                 className="px-2 py-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 rounded"
               >
-                {formatCurrencyFull(model.retainageHeldAmount)}
+                {money(model.retainageHeldAmount)}
               </div>
             </div>
           </div>

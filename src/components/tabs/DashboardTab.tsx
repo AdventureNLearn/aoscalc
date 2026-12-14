@@ -4,8 +4,10 @@ import {
   formatArea,
   formatCurrencyCompact,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { ProjectState, TabId } from '../../types/project';
+import { DscrWarning } from '../DscrWarning';
 
 interface DashboardTabProps {
   state: ProjectState;
@@ -30,6 +32,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   model,
   onNavigateTab,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
+  const moneyC = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyCompact);
   const topDivisions = [...model.csiResults]
     .filter((d) => d.subtotal > 0)
     .sort((a, b) => b.subtotal - a.subtotal)
@@ -41,8 +47,23 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     LIFECYCLE_GATES.findIndex((g) => g.id === state.currentPhase)
   );
 
+  // Issues/Problems Found: The capital budget lines omitted the owner contingency reserve, so the rows did not add up to total development cost.
+  // Fix/Solution Applied: Owner reserve is included with land, FF&E, and financing so those rows sum to total development cost. (Batboy_Supreme)
+  // Issues/Problems Found: Implied valuation was labeled as a gross cap-rate value.
+  // Fix/Solution Applied: The label states the cap rate and the sale-cost percent taken off that value. (Batboy_Supreme)
+  // Issues/Problems Found: The basis note said sales tax applied to a flat 48% material share.
+  // Fix/Solution Applied: The note uses the weighted material share the tax allowance actually uses. (Batboy_Supreme)
+  const landFinancingAndReserves =
+    state.landCost +
+    state.ffeCost +
+    state.operatingReserve +
+    model.ownerReserve +
+    model.constructionInterestReserve +
+    model.originationFees;
+
   return (
     <div className="space-y-6">
+      <DscrWarning model={model} />
       {/* Project Header Summary */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -121,7 +142,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       </span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0">
                         {formatArea(slot.gsf, state.measurementSystem)} ·{' '}
-                        {formatCurrencyCompact(slot.directCost)}
+                        {moneyC(slot.directCost)}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mb-1">
@@ -158,7 +179,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               Primary CSI Cost Drivers
             </h2>
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              Direct: {formatCurrencyCompact(model.directTradeSubtotal)}
+              Direct: {moneyC(model.directTradeSubtotal)}
             </span>
           </div>
           {topDivisions.length === 0 ? (
@@ -179,7 +200,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         <strong className="font-mono">{div.code}</strong> {div.primaryTrade}
                       </span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0">
-                        {formatCurrencyCompact(div.subtotal)} ({div.sharePct.toFixed(1)}%)
+                        {moneyC(div.subtotal)} ({div.sharePct.toFixed(1)}%)
                       </span>
                     </div>
                     <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-sm overflow-hidden">
@@ -209,7 +230,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">Direct Trade Subtotal</dt>
               <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.directTradeSubtotal)}
+                {money(model.directTradeSubtotal)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
@@ -217,53 +238,51 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 Total Hard Cost (incl. Tax & Contingencies)
               </dt>
               <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.totalHardCost)}
+                {money(model.totalHardCost)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">A&E, Permits & Soft Costs</dt>
               <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.totalSoftCost)}
+                {money(model.totalSoftCost)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">
-                Land, FF&E, Reserve & Carry Interest
+                Land, FF&E, Reserves & Financing
               </dt>
               <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(
-                  state.landCost +
-                    state.ffeCost +
-                    state.operatingReserve +
-                    model.constructionInterestReserve +
-                    model.originationFees
-                )}
+                {money(landFinancingAndReserves)}
               </dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between gap-3 text-sm font-bold">
               <dt className="text-slate-900 dark:text-slate-100">Total Development Budget</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.totalDevelopmentCost)}
+                {model.calculationBlocked
+                  ? model.blockingErrors[0]
+                  : money(model.totalDevelopmentCost)}
               </dd>
             </div>
             <div className="flex justify-between gap-3 pt-1">
               <dt className="text-slate-600 dark:text-slate-400">Year 1 Net Operating Income</dt>
               <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.year1Summary.noi)}
+                {money(model.year1Summary.noi)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">Year 2 Net Operating Income</dt>
               <dd className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyFull(model.year2Summary.noi)}
+                {money(model.year2Summary.noi)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-slate-600 dark:text-slate-400">
-                Implied Valuation ({state.exitCapRatePct}% Exit Cap)
+                Implied Valuation ({state.exitCapRatePct}% cap, net of {state.exitSaleCostPct}% sale cost)
               </dt>
               <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 text-right">
-                {formatCurrencyCompact(model.impliedStabilizedValue)}
+                {model.impliedStabilizedValue == null
+                  ? '—'
+                  : moneyC(model.impliedStabilizedValue)}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
@@ -363,7 +382,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           Active Basis: {model.localContext.fullLocationLabel} (CCI{' '}
           {model.localContext.effectiveCci.toFixed(2)}x · Labor{' '}
           {model.localContext.effectiveLabor.toFixed(2)}x · Combined Sales Tax{' '}
-          {model.localContext.effectiveTaxPct}% on 48% material share) · Construction Type{' '}
+          {model.localContext.effectiveTaxPct}% on {(model.taxableMaterialShare * 100).toFixed(1)}% material share) · Construction Type{' '}
           {state.ibcConstructionType} · Q1 2026 Editable US Baseline Benchmarks. Planning and
           feasibility estimate only — not a legally binding bid or PE-stamped engineering proposal.
         </div>

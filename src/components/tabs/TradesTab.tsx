@@ -4,6 +4,7 @@ import { TRADES_MASTER_LIST } from '../../data/archetypes';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { ProjectState, RoleId, SubcontractorBid } from '../../types/project';
 
@@ -20,6 +21,10 @@ export const TradesTab: React.FC<TradesTabProps> = ({
   roleFilter,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
+  // Issues/Problems Found: The crew rate still printed a dollar amount when the project was blocked.
+  // Fix/Solution Applied: Show a dash when blocked, and format the rate with the same money helper as the other trade amounts. (Batboy_Supreme)
   const [bidTrade, setBidTrade] = useState('TRD-05');
   const [bidderName, setBidderName] = useState('');
   const [baseBid, setBaseBid] = useState(12500000);
@@ -87,16 +92,18 @@ export const TradesTab: React.FC<TradesTabProps> = ({
           <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
             <div>
               <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Awarded Bids:</span>
-              <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrencyFull(model.awardedBidsTotal)}</span>
+              <span className="font-bold text-slate-900 dark:text-slate-100">{money(model.awardedBidsTotal)}</span>
             </div>
             <div>
               <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Trades Budget:</span>
-              <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrencyFull(model.awardedTradesBudgetTotal)}</span>
+              <span className="font-bold text-slate-900 dark:text-slate-100">{money(model.awardedTradesBudgetTotal)}</span>
             </div>
             <div>
               <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Buyout Variance:</span>
               <span className={`font-bold ${model.awardedBidsVariance <= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                {model.awardedBidsVariance > 0 ? '+' : ''}{formatCurrencyFull(model.awardedBidsVariance)}
+                {model.calculationBlocked
+                  ? '—'
+                  : `${model.awardedBidsVariance > 0 ? '+' : ''}${money(model.awardedBidsVariance)}`}
               </span>
             </div>
           </div>
@@ -153,30 +160,30 @@ export const TradesTab: React.FC<TradesTabProps> = ({
                     {t.csiLabel}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                    ${t.adjustedCrewRateHr.toFixed(2)}
+                    {money(t.adjustedCrewRateHr)}
                   </td>
                   <td className="py-2 px-2 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     {t.productivityUnit}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {formatCurrencyFull(t.laborAmount)}
+                    {money(t.laborAmount)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {formatCurrencyFull(t.materialAmount)}
+                    {money(t.materialAmount)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {formatCurrencyFull(t.equipmentAmount)}
+                    {money(t.equipmentAmount)}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {Math.round(t.estCrewHours).toLocaleString()}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                    <div>{formatCurrencyFull(t.totalBudget)}</div>
+                    <div>{money(t.totalBudget)}</div>
                     {t.awardedBidAmount > 0 && (
                       <div className="text-[10px] text-blue-600 dark:text-blue-400 font-normal">
-                        Award: {formatCurrencyFull(t.awardedBidAmount)}{' '}
+                        Award: {money(t.awardedBidAmount)}{' '}
                         <span className={t.bidVariance <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                          ({t.bidVariance > 0 ? '+' : ''}{formatCurrencyFull(t.bidVariance)})
+                          ({model.calculationBlocked ? '—' : `${t.bidVariance > 0 ? '+' : ''}${money(t.bidVariance)}`})
                         </span>
                       </div>
                     )}
@@ -334,19 +341,19 @@ export const TradesTab: React.FC<TradesTabProps> = ({
                       {b.bidderName}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
-                      {formatCurrencyFull(b.baseBid)}
+                      {money(b.baseBid)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
-                      {formatCurrencyFull(b.alternates)}
+                      {money(b.alternates)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
-                      {formatCurrencyFull(b.exclusionsAdj)}
+                      {money(b.exclusionsAdj)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold">
-                      {formatCurrencyFull(leveled)}
+                      {money(leveled)}
                     </td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {formatCurrencyFull(tradeEst)}
+                      {money(tradeEst)}
                     </td>
                     <td
                       className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${

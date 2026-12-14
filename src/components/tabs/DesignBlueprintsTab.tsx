@@ -5,6 +5,7 @@ import {
   ComputedProjectModel,
   formatArea,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { getStateBlueprintChecks, StateBlueprintCheck } from '../../engine/complianceCrossRef';
 import { BlueprintRedline, ProjectState } from '../../types/project';
@@ -20,6 +21,8 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
   model,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
   const [subView, setSubView] = useState<'envelope' | 'civil' | 'blueprints'>('envelope');
   const [newSheet, setNewSheet] = useState('A-204');
   const [newDiscipline, setNewDiscipline] = useState('Architectural');
@@ -335,6 +338,9 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
                 </dt>
                 <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {model.adaParkingTotal} Stalls ({model.adaVanSpaces} Van Accessible @ 132&quot;)
+                  <span className="block text-[11px] font-normal text-slate-500">
+                    Counted per use with ADA Table 208.2. Sections 208.2.1 and 208.2.2 may require more spaces for qualifying hospital outpatient or mobility-rehab facilities and are not modeled.
+                  </span>
                 </dd>
               </div>
               <div className="flex justify-between">
@@ -502,7 +508,7 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
                   Div 32 + Div 33 Landscape & Stormwater Direct Cost
                 </dt>
                 <dd className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                  {formatCurrencyFull(model.csiTotalsMap.d32 + model.csiTotalsMap.d33)}
+                  {money(model.csiTotalsMap.d32 + model.csiTotalsMap.d33)}
                 </dd>
               </div>
             </dl>
@@ -519,7 +525,7 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
                 Blueprint Plan-Check & BIM Clash Redline Log
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                Open Cost Exposure: {formatCurrencyFull(model.redlineOpenCostImpact)} ·{' '}
+                Open Cost Exposure: {money(model.redlineOpenCostImpact)} ·{' '}
                 {model.redlineScheduleImpactDays} Schedule Days ·{' '}
                 {Math.round(model.blueprintCompletionPct)}% Closed
               </span>
@@ -711,7 +717,7 @@ export const DesignBlueprintsTab: React.FC<DesignBlueprintsTabProps> = ({
                         {r.codeRef}
                       </td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
-                        {formatCurrencyFull(r.costImpact)}
+                        {money(r.costImpact)}
                       </td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
                         {r.scheduleDays}d

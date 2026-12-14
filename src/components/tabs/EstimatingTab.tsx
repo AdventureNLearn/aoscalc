@@ -1,8 +1,10 @@
 import { RotateCcw } from 'lucide-react';
 import React from 'react';
+import { NumericField } from '../NumericField';
 import {
   ComputedProjectModel,
   formatCurrencyFull,
+  gatedAmount,
 } from '../../engine/calculator';
 import { CSIDivisionKey, ProjectState, RoleId } from '../../types/project';
 
@@ -19,6 +21,8 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
   roleFilter,
   onUpdateState,
 }) => {
+  const money = (n: number | null | undefined) =>
+    gatedAmount(model.calculationBlocked, model.blockingErrors, n, formatCurrencyFull);
   const visibleDivisions =
     roleFilter === 'ALL' || roleFilter === 'EST' || roleFilter === 'FIN' || roleFilter === 'GC'
       ? model.csiResults
@@ -34,6 +38,11 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
   const resetMultipliers = () => {
     onUpdateState('csiUserMultipliers', {});
   };
+
+  // Issues/Problems Found: The all-in budget column omitted hard cost and the owner reserve, so its lines did not add up to total development cost.
+  // Fix/Solution Applied: Hard cost and the owner reserve are included in that column. (Batboy_Supreme)
+  // Issues/Problems Found: Escalation was labeled as a flat percent, and the contingency boxes had no upper limit.
+  // Fix/Solution Applied: The field is labeled as an annual rate and the build-up shows the compounded percent. Contingency entry stops at 30%, the same limit as the input check. (Batboy_Supreme)
 
   return (
     <div className="space-y-6">
@@ -102,38 +111,31 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {[
-            { key: 'gcConditionsPct', label: 'General Conditions (%)' },
-            { key: 'gcFeePct', label: 'GC Overhead & Fee (%)' },
-            { key: 'insuranceBondPct', label: 'Insurance & Bonding (%)' },
-            { key: 'designContingencyPct', label: 'Design Contingency (%)' },
-            { key: 'constContingencyPct', label: 'Const. Contingency (%)' },
-            { key: 'ownerContingencyPct', label: 'Owner Contingency (%)' },
-            { key: 'escalationPct', label: 'Material Escalation (%)' },
-            { key: 'aeFeePct', label: 'A&E Design Fees (%)' },
-            { key: 'permitsInspectionPct', label: 'Permits & Cx/Testing (%)' },
-            { key: 'developerFeePct', label: 'Developer Mgmt Fee (%)' },
+            { key: 'gcConditionsPct', label: 'General Conditions (%)', max: 40 },
+            { key: 'gcFeePct', label: 'GC Overhead & Fee (%)', max: 25 },
+            { key: 'insuranceBondPct', label: 'Insurance & Bonding (%)', max: 15 },
+            { key: 'designContingencyPct', label: 'Design Contingency (%)', max: 30 },
+            { key: 'constContingencyPct', label: 'Const. Contingency (%)', max: 30 },
+            { key: 'ownerContingencyPct', label: 'Owner Contingency (%)', max: 30 },
+            { key: 'escalationPct', label: 'Annual Material Escalation (%)', max: 20 },
+            { key: 'aeFeePct', label: 'A&E Design Fees (%)', max: 25 },
+            { key: 'permitsInspectionPct', label: 'Permits & Cx/Testing (%)', max: 15 },
+            { key: 'developerFeePct', label: 'Developer Mgmt Fee (%)', max: 20 },
           ].map((item) => {
             const k = item.key as keyof ProjectState;
             return (
-              <div key={item.key}>
-                <label
-                  htmlFor={`est-${item.key}`}
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 truncate"
-                >
-                  {item.label}
-                </label>
-                <input
-                  id={`est-${item.key}`}
-                  type="number"
-                  step={0.25}
-                  min={0}
-                  value={Number(state[k])}
-                  onChange={(e) =>
-                    onUpdateState(k, Math.max(0, Number(e.target.value) || 0) as never)
-                  }
-                  className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-                />
-              </div>
+              <NumericField
+                key={item.key}
+                id={`est-${item.key}`}
+                label={item.label}
+                value={Number(state[k])}
+                min={0}
+                max={item.max}
+                step={0.25}
+                externalError={model.fieldErrors[item.key]}
+                onCommit={(next) => onUpdateState(k, next as never)}
+                className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+              />
             );
           })}
         </div>
@@ -146,7 +148,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             CSI MasterFormat Divisions 01–48 Cost Model (Weighted by Active Facility Types)
           </h2>
           <span className="text-xs font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
-            Direct Subtotal: {formatCurrencyFull(model.directTradeSubtotal)}
+            Direct Subtotal: {money(model.directTradeSubtotal)}
           </span>
         </div>
 
@@ -189,7 +191,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                     {d.unitLabel}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    {formatCurrencyFull(d.effectiveUnitRate)}
+                    {money(d.effectiveUnitRate)}
                   </td>
                   <td className="py-2 px-2 text-right">
                     <input
@@ -206,7 +208,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                     />
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                    {formatCurrencyFull(d.subtotal)}
+                    {money(d.subtotal)}
                   </td>
                   <td className="py-2 pl-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {d.sharePct.toFixed(1)}%
@@ -228,27 +230,27 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Direct CSI Trade Subtotal</dt>
               <dd className="font-mono tabular-nums font-semibold">
-                {formatCurrencyFull(model.directTradeSubtotal)}
+                {money(model.directTradeSubtotal)}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 General Conditions ({state.gcConditionsPct}%)
               </dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.gcConditions)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.gcConditions)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 GC Overhead & Fee ({state.gcFeePct}%)
               </dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.gcFee)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.gcFee)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Insurance & Performance Bonding ({state.insuranceBondPct}%)
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.insuranceAndBonding)}
+                {money(model.insuranceAndBonding)}
               </dd>
             </div>
             <div className="flex justify-between">
@@ -259,19 +261,19 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
                 </span>
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.stateSalesTaxAllowance)}
+                {money(model.stateSalesTaxAllowance)}
               </dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between font-semibold">
               <dt className="text-slate-700 dark:text-slate-300">Burdened Construction Subtotal</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.burdenedConstructionSubtotal)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.burdenedConstructionSubtotal)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Design, Construction {((state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'SIMPLE_DIRECT') ? '& Owner' : ''} Contingencies
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(
+                {money(
                   model.designContingency +
                     model.constContingency +
                     (((state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'SIMPLE_DIRECT') ? model.ownerContingency : 0)
@@ -280,28 +282,28 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
-                Material Escalation Allowance ({state.escalationPct}%)
+                Material Escalation (annual {state.escalationPct}%, effective {model.effectiveEscalationPct.toFixed(2)}%)
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.escalationAllowance)}
+                {money(model.escalationAllowance)}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Approved Field Change Orders</dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.approvedChangeOrdersTotal)}
+                {money(model.approvedChangeOrdersTotal)}
               </dd>
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
               <dt>Total Hard Construction Cost</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
-                {formatCurrencyFull(model.totalHardCost)}
+                {money(model.totalHardCost)}
               </dd>
             </div>
             {(state.markupBasisMode ?? 'STANDARD_COMMERCIAL') === 'STANDARD_COMMERCIAL' && (
               <div className="flex justify-between pt-1.5 text-xs text-amber-700 dark:text-amber-400 font-medium">
                 <dt>+ Owner Contingency Reserve (Carried Separately)</dt>
-                <dd className="font-mono tabular-nums">{formatCurrencyFull(model.ownerReserve)}</dd>
+                <dd className="font-mono tabular-nums">{money(model.ownerReserve)}</dd>
               </div>
             )}
           </dl>
@@ -316,40 +318,48 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
               <dt className="text-slate-600 dark:text-slate-400">
                 Architecture & Engineering Fees ({state.aeFeePct}%)
               </dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.aeFees)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.aeFees)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 AHJ Permits, Special Inspections & Cx ({state.permitsInspectionPct}%)
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(model.permitsAndInspections)}
+                {money(model.permitsAndInspections)}
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Developer / Program Management Fee ({state.developerFeePct}%)
               </dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.developerFee)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.developerFee)}</dd>
             </div>
             <div className="flex justify-between font-semibold">
               <dt className="text-slate-700 dark:text-slate-300">Total Soft Costs</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(model.totalSoftCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(model.totalSoftCost)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">Land / ROW Acquisition</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.landCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(state.landCost)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">FF&E / Owner Specialty Equipment</dt>
-              <dd className="font-mono tabular-nums">{formatCurrencyFull(state.ffeCost)}</dd>
+              <dd className="font-mono tabular-nums">{money(state.ffeCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Total Hard Construction</dt>
+              <dd className="font-mono tabular-nums">{money(model.totalHardCost)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-slate-600 dark:text-slate-400">Owner Contingency Reserve</dt>
+              <dd className="font-mono tabular-nums">{money(model.ownerReserve)}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-600 dark:text-slate-400">
                 Financing Fees, Interest Carry & Deficit Reserve
               </dt>
               <dd className="font-mono tabular-nums">
-                {formatCurrencyFull(
+                {money(
                   model.originationFees +
                     model.constructionInterestReserve +
                     state.operatingReserve
@@ -359,7 +369,7 @@ export const EstimatingTab: React.FC<EstimatingTabProps> = ({
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-bold">
               <dt>Total All-In Project Budget</dt>
               <dd className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
-                {formatCurrencyFull(model.totalDevelopmentCost)}
+                {money(model.totalDevelopmentCost)}
               </dd>
             </div>
           </dl>
