@@ -1210,6 +1210,14 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
       sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
       model.constructionInterestReserve
     );
+    assert.equal(
+      sumMoney([
+        model.sponsorEquityUsedForOriginationFee,
+        model.mezzUsedForOriginationFee,
+        model.seniorUsedForOriginationFee,
+      ]),
+      model.originationFees
+    );
   }
 });
 
@@ -1223,7 +1231,14 @@ test('default project financing reconciles under EOM capitalization', () => {
     sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
     model.totalDevelopmentCost
   );
-  assert.equal(model.sponsorEquityUsedForOriginationFee, model.originationFees);
+  assert.equal(
+    sumMoney([
+      model.sponsorEquityUsedForOriginationFee,
+      model.mezzUsedForOriginationFee,
+      model.seniorUsedForOriginationFee,
+    ]),
+    model.originationFees
+  );
   assert.equal(
     model.seniorEndingBalance,
     sumMoney([
@@ -1276,6 +1291,9 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
   assert.equal(exported.seniorEndBal, model.seniorEndingBalance);
   assert.equal(exported.mezzEndBal, model.mezzEndingBalance);
   assert.equal(exported.origFee, model.originationFees);
+  assert.equal(exported.equityFee, model.sponsorEquityUsedForOriginationFee);
+  assert.equal(exported.mezzFee, model.mezzUsedForOriginationFee);
+  assert.equal(exported.seniorFee, model.seniorUsedForOriginationFee);
   assert.equal(exported.y2NOI, model.year2Summary.noi);
   assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
   assert.equal(
