@@ -193,6 +193,8 @@ export interface ComputedProjectModel {
   seniorEndingBalance: number;
   mezzEndingBalance: number;
   sponsorEquityUsedForOriginationFee: number;
+  mezzUsedForOriginationFee: number;
+  seniorUsedForOriginationFee: number;
   totalDevelopmentCost: number;
   sponsorEquityAmount: number;
   drawSchedule: DrawScheduleRow[];
@@ -311,11 +313,15 @@ interface DrawScheduleResult {
   mezzCapitalizedInterest: number;
   seniorEndingBalance: number;
   mezzEndingBalance: number;
+  originationFeeEquityFunded: number;
+  originationFeeMezzFunded: number;
+  originationFeeSeniorFunded: number;
 }
 
 function buildDrawSchedule(
   totalProjectCostToDraw: number,
-  equityBudgetAfterFees: number,
+  originationFeeAmount: number,
+  equityBudget: number,
   mezzBudget: number,
   constMonths: number,
   seniorRatePct: number,
@@ -333,14 +339,24 @@ function buildDrawSchedule(
   let cumulativePct = 0;
   let drawnCents = 0;
   const targetDrawCents = toCents(totalProjectCostToDraw);
-  let equityRemainingCents = Math.max(0, toCents(equityBudgetAfterFees));
+  let equityRemainingCents = Math.max(0, toCents(equityBudget));
   let mezzRemainingCents = Math.max(0, toCents(mezzBudget));
-  let seniorPrincipalCents = 0;
-  let mezzPrincipalCents = 0;
+  const closingFeeCents = Math.max(0, toCents(originationFeeAmount));
+  const originationFeeEquityCents = Math.min(equityRemainingCents, closingFeeCents);
+  equityRemainingCents -= originationFeeEquityCents;
+  let closingFeeRemainingCents = closingFeeCents - originationFeeEquityCents;
+  const originationFeeMezzCents = Math.min(mezzRemainingCents, closingFeeRemainingCents);
+  mezzRemainingCents -= originationFeeMezzCents;
+  closingFeeRemainingCents -= originationFeeMezzCents;
+  const originationFeeSeniorCents = closingFeeRemainingCents;
+  let seniorPrincipalCents = originationFeeSeniorCents;
+  let mezzPrincipalCents = originationFeeMezzCents;
   let seniorCapitalizedInterestCents = 0;
   let mezzCapitalizedInterestCents = 0;
-  let seniorBalanceCents = 0;
-  let mezzBalanceCents = 0;
+  // Origination fees are closing draws. Any debt-funded portion is outstanding
+  // before construction month one and therefore accrues month-one interest.
+  let seniorBalanceCents = originationFeeSeniorCents;
+  let mezzBalanceCents = originationFeeMezzCents;
   let totalInterestCents = 0;
 
   for (let month = 1; month <= months; month++) {
@@ -406,6 +422,9 @@ function buildDrawSchedule(
     mezzCapitalizedInterest: fromCents(mezzCapitalizedInterestCents),
     seniorEndingBalance: fromCents(seniorBalanceCents),
     mezzEndingBalance: fromCents(mezzBalanceCents),
+    originationFeeEquityFunded: fromCents(originationFeeEquityCents),
+    originationFeeMezzFunded: fromCents(originationFeeMezzCents),
+    originationFeeSeniorFunded: fromCents(originationFeeSeniorCents),
   };
 }
 
@@ -429,6 +448,8 @@ function solveCapitalStack(input: {
   seniorEndingBalance: number;
   mezzEndingBalance: number;
   sponsorEquityUsedForOriginationFee: number;
+  mezzUsedForOriginationFee: number;
+  seniorUsedForOriginationFee: number;
   totalDevelopmentCost: number;
   drawSchedule: DrawScheduleRow[];
   unsolvable: boolean;
@@ -448,6 +469,8 @@ function solveCapitalStack(input: {
     seniorEndingBalance: 0,
     mezzEndingBalance: 0,
     sponsorEquityUsedForOriginationFee: 0,
+    mezzUsedForOriginationFee: 0,
+    seniorUsedForOriginationFee: 0,
     totalDevelopmentCost: 0,
     drawSchedule: [] as DrawScheduleRow[],
     unsolvable: false,
@@ -479,14 +502,13 @@ function solveCapitalStack(input: {
     const equityCents = candidateTdcCents - seniorCents - mezzCents;
     const feeCents = toCents(fromCents(seniorCents) * feeRate);
 
-    // The origination fee is a distinct closing use paid from the sponsor's
-    // equity commitment. Remaining equity then participates first in the
-    // monthly construction-cost draw waterfall.
-    if (feeCents > equityCents) return { ...empty, unsolvable: true };
-
+    // The origination fee is a separate closing use. It is funded at close
+    // through the same equity -> mezzanine/grant -> senior waterfall; debt-funded
+    // fee proceeds are outstanding before month one and accrue accordingly.
     const simulation = buildDrawSchedule(
       fromCents(preFinanceCents),
-      fromCents(equityCents - feeCents),
+      fromCents(feeCents),
+      fromCents(equityCents),
       fromCents(mezzCents),
       input.constMonths,
       input.seniorRatePct,
@@ -525,7 +547,9 @@ function solveCapitalStack(input: {
     mezzCapitalizedInterest: simulation.mezzCapitalizedInterest,
     seniorEndingBalance: simulation.seniorEndingBalance,
     mezzEndingBalance: simulation.mezzEndingBalance,
-    sponsorEquityUsedForOriginationFee: fromCents(feeCents),
+    sponsorEquityUsedForOriginationFee: simulation.originationFeeEquityFunded,
+    mezzUsedForOriginationFee: simulation.originationFeeMezzFunded,
+    seniorUsedForOriginationFee: simulation.originationFeeSeniorFunded,
     totalDevelopmentCost: fromCents(candidateTdcCents),
     drawSchedule: simulation.drawSchedule,
     unsolvable: false,
@@ -852,6 +876,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const seniorEndingBalance = capitalStack.seniorEndingBalance;
   const mezzEndingBalance = capitalStack.mezzEndingBalance;
   const sponsorEquityUsedForOriginationFee = capitalStack.sponsorEquityUsedForOriginationFee;
+  const mezzUsedForOriginationFee = capitalStack.mezzUsedForOriginationFee;
+  const seniorUsedForOriginationFee = capitalStack.seniorUsedForOriginationFee;
   const totalDevelopmentCost = capitalStack.totalDevelopmentCost;
   const drawSchedule = capitalStack.drawSchedule;
 
@@ -1318,6 +1344,8 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     seniorEndingBalance,
     mezzEndingBalance,
     sponsorEquityUsedForOriginationFee,
+    mezzUsedForOriginationFee,
+    seniorUsedForOriginationFee,
     totalDevelopmentCost,
     sponsorEquityAmount,
     drawSchedule,
