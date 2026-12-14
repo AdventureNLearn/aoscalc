@@ -60,17 +60,14 @@ export const NumericField: React.FC<NumericFieldProps> = ({
           }
           if (exclusiveMin !== undefined && parsed.value <= exclusiveMin) {
             setError('Must be greater than 0.');
-            onCommit(parsed.value);
             return;
           }
           if (min !== undefined && parsed.value < min) {
             setError(`Must be at least ${min}.`);
-            onCommit(parsed.value);
             return;
           }
           if (max !== undefined && parsed.value > max) {
             setError(`Must be at most ${max}.`);
-            onCommit(parsed.value);
             return;
           }
           setError(null);
