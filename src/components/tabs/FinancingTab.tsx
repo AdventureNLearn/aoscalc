@@ -281,6 +281,62 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             />
           </div>
         </div>
+
+        <div className="mt-5 border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">Financing Closing-Cost Assumptions</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              These are explicit modeling assumptions, not universal market rules. Confirm each rate and fee basis against the applicable term sheet, loan agreement, bond documents, or grant terms.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="fin-senior-fee" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Senior Origination Fee (%)</label>
+              <input id="fin-senior-fee" type="number" min={0} step={0.01}
+                value={state.seniorOriginationFeePct ?? state.originationFeePct}
+                onChange={(e) => onUpdateState('seniorOriginationFeePct', Math.max(0, Number(e.target.value) || 0))}
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div>
+              <label htmlFor="fin-senior-fee-basis" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Senior Fee Calculation Basis</label>
+              <select id="fin-senior-fee-basis" value={state.seniorOriginationFeeBasis ?? 'SENIOR_COMMITMENT'}
+                onChange={(e) => onUpdateState('seniorOriginationFeeBasis', e.target.value as ProjectState['seniorOriginationFeeBasis'])}
+                className="w-full px-2.5 py-1.5 text-xs rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700">
+                <option value="SENIOR_COMMITMENT">Senior commitment only (legacy default)</option>
+                <option value="TOTAL_DEBT_COMMITMENTS">Senior + mezz / grant commitments</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="fin-mezz-fee" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Mezzanine Origination Fee (%)</label>
+              <input id="fin-mezz-fee" type="number" min={0} step={0.01} value={state.mezzOriginationFeePct ?? 0}
+                onChange={(e) => onUpdateState('mezzOriginationFeePct', Math.max(0, Number(e.target.value) || 0))}
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div>
+              <label htmlFor="fin-mezz-fee-basis" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Mezz Fee Calculation Basis</label>
+              <select id="fin-mezz-fee-basis" value={state.mezzOriginationFeeBasis ?? 'MEZZ_COMMITMENT'}
+                onChange={(e) => onUpdateState('mezzOriginationFeeBasis', e.target.value as ProjectState['mezzOriginationFeeBasis'])}
+                className="w-full px-2.5 py-1.5 text-xs rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700">
+                <option value="MEZZ_COMMITMENT">Mezzanine commitment only</option>
+                <option value="TOTAL_DEBT_COMMITMENTS">Senior + mezz commitments</option>
+              </select>
+            </div>
+            {state.fundingMode === 'PUBLIC_BOND' && <div>
+              <label htmlFor="fin-bond-issuance" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Bond Issuance Costs (% of bond commitment)</label>
+              <input id="fin-bond-issuance" type="number" min={0} step={0.01} value={state.bondIssuanceCostPct ?? 0}
+                onChange={(e) => onUpdateState('bondIssuanceCostPct', Math.max(0, Number(e.target.value) || 0))}
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+            </div>}
+            {state.fundingMode === 'PUBLIC_BOND' && <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-5">
+              <input type="checkbox" checked={state.mezzOriginationFeeAppliesToGrant ?? false}
+                onChange={(e) => onUpdateState('mezzOriginationFeeAppliesToGrant', e.target.checked)} />
+              Explicitly apply mezzanine fee to grant commitment
+            </label>}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Legacy saved projects without these settings retain the senior-only fee calculation. Mezzanine fees default to 0%; grants are excluded unless explicitly enabled. Bond issuance costs are separate from loan origination fees.
+          </p>
+        </div>
       </section>
 
       {/* Sources and Uses Side-by-Side */}
