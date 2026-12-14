@@ -1368,6 +1368,16 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
 
 
 
+test('legacy project payloads without exit sale cost preserve the historical 2% assumption', () => {
+  const state = createInitialProjectState();
+  const { exitSaleCostPct: _omitted, ...legacyPayload } = state;
+  const legacyModel = calculateProjectModel(legacyPayload as unknown as typeof state);
+  const currentModel = calculateProjectModel({ ...state, exitSaleCostPct: 2 });
+
+  assert.equal(legacyModel.inputErrors.some((message) => message.toLowerCase().includes('exit sale cost')), false);
+  assert.equal(legacyModel.impliedStabilizedValue, currentModel.impliedStabilizedValue);
+});
+
 test('legacy financing projects preserve senior-only origination fee behavior by default', () => {
   const state = createInitialProjectState();
   const legacy = calculateProjectModel(state);
