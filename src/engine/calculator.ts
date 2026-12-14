@@ -891,16 +891,18 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   let annualPermanentDebtService: number | null = null;
   if (!amortBlocked) {
     const nPermMonths = amortRaw * 12;
+    // Permanent takeout debt service is sized on the actual ending loan
+    // balances, including all monthly capitalized construction interest.
     const monthlySeniorDebtService =
-      seniorDebtAmount > 0
+      seniorEndingBalance > 0
         ? rPermMonth > 0
-          ? (seniorDebtAmount * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
+          ? (seniorEndingBalance * (rPermMonth * Math.pow(1 + rPermMonth, nPermMonths))) /
             (Math.pow(1 + rPermMonth, nPermMonths) - 1)
-          : seniorDebtAmount / nPermMonths
+          : seniorEndingBalance / nPermMonths
         : 0;
     const monthlyMezzDebtService =
-      state.fundingMode === 'PRIVATE_LOAN' && mezzOrGrantAmount > 0
-        ? mezzOrGrantAmount * (Math.max(0, state.mezzRatePct) / 100 / 12)
+      state.fundingMode === 'PRIVATE_LOAN' && mezzEndingBalance > 0
+        ? mezzEndingBalance * (Math.max(0, state.mezzRatePct) / 100 / 12)
         : 0;
     const monthlyDebtCents = toCents(monthlySeniorDebtService + monthlyMezzDebtService);
     monthlyPermanentDebtService = fromCents(monthlyDebtCents);
