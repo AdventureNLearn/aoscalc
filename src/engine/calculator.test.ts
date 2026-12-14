@@ -1429,3 +1429,23 @@ test('bond issuance costs are separate from loan origination fees and only apply
   const privateLoan = calculateProjectModel({ ...state, fundingMode: 'PRIVATE_LOAN' });
   assert.equal(privateLoan.bondIssuanceCosts, 0);
 });
+
+
+test('total debt commitment basis is explicit and malformed fee assumptions block pricing', () => {
+  const state = createInitialProjectState();
+  state.seniorOriginationFeePct = 1;
+  state.seniorOriginationFeeBasis = 'TOTAL_DEBT_COMMITMENTS';
+  state.mezzOriginationFeePct = 0;
+  const totalDebtBasis = calculateProjectModel(state);
+  assert.equal(
+    totalDebtBasis.seniorOriginationFee,
+    roundCents((totalDebtBasis.seniorDebtAmount + totalDebtBasis.mezzOrGrantAmount) * 0.01)
+  );
+
+  const invalid = calculateProjectModel({
+    ...state,
+    seniorOriginationFeePct: -1,
+  });
+  assert.equal(invalid.calculationBlocked, true);
+  assert.ok(invalid.fieldErrors.seniorOriginationFeePct);
+});
