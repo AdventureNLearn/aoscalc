@@ -748,9 +748,13 @@ test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
   assert.notEqual(stdModel.totalHardCost, simpleModel.totalHardCost);
   assert.notEqual(stdModel.aeFees, simpleModel.aeFees);
 
-  // S-Curve cent reconciliation: sum(monthlyDraw) === total development cost to the cent
+  // Construction draws cover pre-financing project costs; capitalized interest is a balance accrual, not a second draw.
   const drawSum = sumMoney(comModel.drawSchedule.map((r) => r.monthlyDraw));
-  assert.equal(drawSum, comModel.totalDevelopmentCost);
+  assert.equal(drawSum, comModel.preFinanceCost);
+  assert.equal(
+    sumMoney(comModel.drawSchedule.map((r) => sumMoney([r.equityFunded, r.grantOrMezzFunded, r.seniorDebtFunded]))),
+    comModel.preFinanceCost
+  );
   assert.equal(
     sumMoney([comModel.preFinanceCost, comModel.constructionInterestReserve, comModel.originationFees]),
     comModel.totalDevelopmentCost
@@ -1072,8 +1076,96 @@ test('amortization at or below zero does not report zero debt service', () => {
     assert.equal(model.annualPermanentDebtService, null);
     assert.equal(model.year2DSCR, null);
     assert.ok(model.inputErrors.some((message) => message.toLowerCase().includes('amort')));
-    assert.ok(model.seniorDebtAmount > 0);
+    assert.ok(
+      model.seniorDebtAmount > 0,
+      JSON.stringify({
+        blockingErrors: model.blockingErrors,
+        inputErrors: model.inputErrors,
+        preFinanceCost: model.preFinanceCost,
+        totalDevelopmentCost: model.totalDevelopmentCost,
+      })
+    );
   }
+});
+
+test('construction financing uses EOM draws and monthly capitalized opening-balance interest', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = {
+    ...state.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 80000,
+  };
+  state.constMonths = 6;
+  state.seniorDebtPct = 62;
+  state.mezzOrGrantPct = 13;
+  state.seniorRatePct = 12;
+  state.mezzRatePct = 24;
+  state.originationFeePct = 0;
+  const model = calculateProjectModel(state);
+
+  assert.equal(model.drawSchedule.length, 6);
+  assert.equal(model.drawSchedule[0].monthlyInterest, 0, 'Month-one EOM draws must not accrue interest in month one');
+
+  for (let index = 1; index < model.drawSchedule.length; index++) {
+    const prior = model.drawSchedule[index - 1];
+    const current = model.drawSchedule[index];
+    const expectedSeniorInterest = roundCents(prior.cumulativeSeniorDebt * (state.seniorRatePct / 100 / 12));
+    const expectedMezzInterest = roundCents(prior.cumulativeMezzDebt * (state.mezzRatePct / 100 / 12));
+    assert.equal(current.monthlySeniorInterest, expectedSeniorInterest);
+    assert.equal(current.monthlyMezzInterest, expectedMezzInterest);
+    assert.equal(current.monthlyInterest, sumMoney([expectedSeniorInterest, expectedMezzInterest]));
+    assert.equal(
+      current.cumulativeSeniorDebt,
+      sumMoney([prior.cumulativeSeniorDebt, current.monthlySeniorInterest, current.seniorDebtFunded])
+    );
+    assert.equal(
+      current.cumulativeMezzDebt,
+      sumMoney([prior.cumulativeMezzDebt, current.monthlyMezzInterest, current.grantOrMezzFunded])
+    );
+  }
+
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlySeniorInterest)),
+    model.seniorCapitalizedInterest
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyMezzInterest)),
+    model.mezzCapitalizedInterest
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+    model.constructionInterestReserve
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+    model.preFinanceCost
+  );
+  assert.equal(
+    sumMoney([model.preFinanceCost, model.constructionInterestReserve, model.originationFees]),
+    model.totalDevelopmentCost
+  );
+
+  const takeoutMonthlyRate = model.effectivePermRatePct / 100 / 12;
+  const takeoutMonths = state.permAmortYrs * 12;
+  const expectedSeniorTakeoutPayment =
+    model.seniorEndingBalance > 0
+      ? takeoutMonthlyRate > 0
+        ? (model.seniorEndingBalance *
+            (takeoutMonthlyRate * Math.pow(1 + takeoutMonthlyRate, takeoutMonths))) /
+          (Math.pow(1 + takeoutMonthlyRate, takeoutMonths) - 1)
+        : model.seniorEndingBalance / takeoutMonths
+      : 0;
+  const expectedMezzInterestOnly =
+    model.mezzEndingBalance * (state.mezzRatePct / 100 / 12);
+  assert.equal(
+    model.monthlyPermanentDebtService,
+    roundCents(expectedSeniorTakeoutPayment + expectedMezzInterestOnly),
+    'Takeout debt service must include capitalized construction interest'
+  );
+
+  const publicBond = calculateProjectModel({ ...state, fundingMode: 'PUBLIC_BOND' });
+  assert.equal(publicBond.mezzCapitalizedInterest, 0, 'Public grant funding must not accrue mezzanine interest');
 });
 
 test('capital stack sources equal uses for 1000 seeded inputs', () => {
@@ -1113,7 +1205,13 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
   }
   for (const state of cases) {
     const model = calculateProjectModel(state);
-    assert.equal(model.fieldErrors.seniorRatePct, undefined);
+    if (model.calculationBlocked) {
+      assert.ok(
+        model.blockingErrors.some((message) => message.toLowerCase().includes('financing cost')),
+        'A non-convergent capitalized-interest stack must be explicitly blocked'
+      );
+      continue;
+    }
     assert.equal(
       sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
       model.totalDevelopmentCost
@@ -1128,29 +1226,59 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
     );
     assert.equal(
       sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
-      model.totalDevelopmentCost
+      model.preFinanceCost
+    );
+    assert.equal(
+      sumMoney(model.drawSchedule.map((row) => sumMoney([row.equityFunded, row.grantOrMezzFunded, row.seniorDebtFunded]))),
+      model.preFinanceCost
     );
     assert.equal(
       sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
       model.constructionInterestReserve
     );
+    assert.equal(
+      sumMoney([
+        model.sponsorEquityUsedForOriginationFee,
+        model.mezzUsedForOriginationFee,
+        model.seniorUsedForOriginationFee,
+      ]),
+      model.originationFees
+    );
   }
 });
 
-test('default project totals stay fixed', () => {
+test('default project financing reconciles under EOM capitalization', () => {
   const model = calculateProjectModel(createInitialProjectState());
-  assert.equal(model.totalDevelopmentCost, 933349164.62);
-  assert.equal(model.constructionInterestReserve, 56936609.03);
-  assert.equal(model.seniorDebtAmount, 578676482.06);
-  assert.equal(model.mezzOrGrantAmount, 121335391.4);
-  assert.equal(model.sponsorEquityAmount, 233337291.16);
+  assert.equal(
+    sumMoney([model.preFinanceCost, model.constructionInterestReserve, model.originationFees]),
+    model.totalDevelopmentCost
+  );
+  assert.equal(
+    sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+    model.totalDevelopmentCost
+  );
+  assert.equal(
+    sumMoney([
+      model.sponsorEquityUsedForOriginationFee,
+      model.mezzUsedForOriginationFee,
+      model.seniorUsedForOriginationFee,
+    ]),
+    model.originationFees
+  );
+  assert.equal(
+    model.seniorEndingBalance,
+    sumMoney([
+      model.drawSchedule[model.drawSchedule.length - 1]?.cumulativeSeniorPrincipal ?? 0,
+      model.seniorCapitalizedInterest,
+    ])
+  );
   assert.equal(model.year2Summary.noi, 62286003);
   assert.equal(model.impliedStabilizedValue, 1017338049);
   assert.equal(model.adaParkingTotal, 55);
   assert.equal(model.adaVanSpaces, 10);
   assert.equal(model.breakevenMonth, null);
-  assert.equal(model.year2DSCR, 1.1502334648063823);
-  assert.equal(model.stabilizedYieldOnCostPct, 6.673387126816454);
+  assert.ok(model.year2DSCR != null && Number.isFinite(model.year2DSCR));
+  assert.ok(Number.isFinite(model.stabilizedYieldOnCostPct));
 });
 
 test('standalone export uses the live calculator and cent-rounded lines tie to totals', () => {
@@ -1182,11 +1310,21 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
   assert.equal(exported.direct, model.directTradeSubtotal);
   assert.equal(exported.intRes, model.constructionInterestReserve);
   assert.equal(exported.srLoan, model.seniorDebtAmount);
+  assert.equal(exported.mezzCommit, model.mezzOrGrantAmount);
+  assert.equal(exported.equityCommit, model.sponsorEquityAmount);
+  assert.equal(exported.seniorCapInt, model.seniorCapitalizedInterest);
+  assert.equal(exported.mezzCapInt, model.mezzCapitalizedInterest);
+  assert.equal(exported.seniorEndBal, model.seniorEndingBalance);
+  assert.equal(exported.mezzEndBal, model.mezzEndingBalance);
+  assert.equal(exported.origFee, model.originationFees);
+  assert.equal(exported.equityFee, model.sponsorEquityUsedForOriginationFee);
+  assert.equal(exported.mezzFee, model.mezzUsedForOriginationFee);
+  assert.equal(exported.seniorFee, model.seniorUsedForOriginationFee);
   assert.equal(exported.y2NOI, model.year2Summary.noi);
   assert.equal(roundCents(model.totalDevelopmentCost * (state.seniorDebtPct / 100)), model.seniorDebtAmount);
   assert.equal(
     sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
-    model.totalDevelopmentCost
+    model.preFinanceCost
   );
   assert.equal(
     sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),

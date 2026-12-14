@@ -180,8 +180,13 @@ function calc(){
     effTax:M.localContext.effectiveTaxPct, locLbl:M.localContext.fullLocationLabel, loc:M.blendedLocationFactor,
     csi:M.csiTotalsMap, slots:slots, gsf:M.totalGSF, nsf:M.totalNSF, bldg:M.totalBuildingGSF, civil:M.totalCivilSiteGSF,
     occ:M.totalOccupants, coolTons:M.coolingTons, peakKva:M.peakElectricalKVA, direct:M.directTradeSubtotal,
-    hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, intRes:M.constructionInterestReserve,
-    tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
+    hard:M.totalHardCost, soft:M.totalSoftCost, srLoan:M.seniorDebtAmount, mezzCommit:M.mezzOrGrantAmount, equityCommit:M.sponsorEquityAmount,
+    intRes:M.constructionInterestReserve, origFee:M.originationFees,
+    seniorCapInt:M.seniorCapitalizedInterest, mezzCapInt:M.mezzCapitalizedInterest,
+    seniorEndBal:M.seniorEndingBalance, mezzEndBal:M.mezzEndingBalance,
+    equityFee:M.sponsorEquityUsedForOriginationFee, mezzFee:M.mezzUsedForOriginationFee,
+    seniorFee:M.seniorUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
+    drawSchedule:M.drawSchedule, preFinanceCost:M.preFinanceCost, permRate:M.effectivePermRatePct,
     blocked:M.calculationBlocked, blockingErrors:M.blockingErrors || [],
     m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y2DSCR:M.year2DSCR,
     annDebt:M.annualPermanentDebtService, stormCFS:M.peakStormwaterCFS,
@@ -229,7 +234,7 @@ function render(){
     </tbody></table></div></div>
     
     <div style="margin-top:16px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;font-size:12px;color:var(--muted)">
-      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Markup Basis: \${M.basisMode==='STANDARD_COMMERCIAL'?'Standard Commercial (Burdened Basis + Separate Owner Reserve)':'Simple Direct-Trade Basis'} · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Construction interest is calculated as simple monthly accrual on end-of-month cumulative debt balances. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
+      <b>Active Assumptions &amp; Disclaimer:</b> Jurisdiction: \${esc(M.jur.name)} (\${esc(S.stateCode)}) · Markup Basis: \${M.basisMode==='STANDARD_COMMERCIAL'?'Standard Commercial (Burdened Basis + Separate Owner Reserve)':'Simple Direct-Trade Basis'} · Blended Location Factor: \${M.loc.toFixed(3)}x · Funding Mode: \${S.fundingMode==='PUBLIC_BOND'?'Public Bond / Grant (Tax-Exempt Sales Tax)':'Commercial Debt &amp; Equity'}. Note: Construction draws occur at month-end. Interest accrues on opening loan balances, capitalizes monthly, and new draws begin accruing in the following month. Principal commitments exclude capitalized interest. <i>Editable Baseline Benchmarks / Conceptual ROM — Not for Permit, Construction, or Binding Bids.</i>
       \${M.belowGradeExcavationCY>0?\`<br><b>Below-Grade Excavation:</b> \${fmtN(M.belowGradeExcavationCY)} CY.\`:''}
       \${M.ownerRes>0?\`<br><b>Owner Contingency Reserve:</b> \${fmtF(M.ownerRes)} (Carried separately outside Hard Cost). \`:''}
     </div></div>\`
@@ -262,6 +267,14 @@ function render(){
     <div class="twrap"><table><thead><tr><th>Division</th><th>Description</th><th>Primary Trade</th><th class="num">Allocated Cost</th><th class="num">Share %</th></tr></thead><tbody>
     \${DATA.csiMeta.map(d=>\`<tr><td><b>\${d.code}</b></td><td>\${d.name}</td><td>\${d.primaryTrade}</td><td class="num">\${fmtF(M.csi[d.key])}</td><td class="num">\${(M.direct>0?(M.csi[d.key]/M.direct)*100:0).toFixed(1)}%</td></tr>\`).join('')}
     </tbody></table></div></div>\`;
+  } else if(activeTab==='financing'){
+    const drawRows = (M.drawSchedule||[]).map(r => '<tr><td>M'+r.month+'</td><td class="num">'+fmtF(r.monthlyDraw)+'</td><td class="num">'+fmtF(r.equityFunded)+'</td><td class="num">'+fmtF(r.grantOrMezzFunded)+'</td><td class="num">'+fmtF(r.seniorDebtFunded)+'</td><td class="num">'+fmtF(r.cumulativeSeniorPrincipal)+'</td><td class="num">'+fmtF(r.monthlySeniorInterest)+'</td><td class="num">'+fmtF(r.cumulativeSeniorCapitalizedInterest)+'</td><td class="num">'+fmtF(r.cumulativeSeniorDebt)+'</td><td class="num">'+fmtF(r.cumulativeMezzPrincipal)+'</td><td class="num">'+fmtF(r.monthlyMezzInterest)+'</td><td class="num">'+fmtF(r.cumulativeMezzCapitalizedInterest)+'</td><td class="num">'+fmtF(r.cumulativeMezzDebt)+'</td><td class="num">'+fmtF(r.monthlyInterest)+'</td></tr>').join('');
+    v.innerHTML = '<div class="panel"><div class="panel-h">Capital Stack Commitments &amp; Financing Uses</div><div class="grid3">' +
+      '<div><label>Project Cost &amp; TDC</label><div>Pre-finance Project Cost: <b>'+fmtF(M.preFinanceCost)+'</b></div><div>Senior Origination Fee: <b>'+fmtF(M.origFee)+'</b></div><div>Capitalized Construction Interest: <b>'+fmtF(M.intRes)+'</b></div><div>Total Development Cost: <b>'+fmtF(M.tdc)+'</b></div></div>' +
+      '<div><label>Principal / Funding Commitments</label><div>Senior Commitment: <b>'+fmtF(M.srLoan)+'</b></div><div>Mezzanine / Grant Commitment: <b>'+fmtF(M.mezzCommit)+'</b></div><div>Sponsor Equity Commitment: <b>'+fmtF(M.equityCommit)+'</b></div></div>' +
+      '<div><label>Closing Fee Funding &amp; Ending Balances</label><div>Fee funded by Equity / Mezz / Senior: <b>'+fmtF(M.equityFee)+' / '+fmtF(M.mezzFee)+' / '+fmtF(M.seniorFee)+'</b></div><div>Senior Capitalized Interest: <b>'+fmtF(M.seniorCapInt)+'</b></div><div>Mezzanine Capitalized Interest: <b>'+fmtF(M.mezzCapInt)+'</b></div><div>Senior Ending Balance: <b>'+fmtF(M.seniorEndBal)+'</b></div><div>Mezzanine / Grant Ending Balance: <b>'+fmtF(M.mezzEndBal)+'</b></div><div>Annual Permanent Debt Service: <b>'+fmtF(M.annDebt)+'</b></div><div>Year-2 DSCR: <b>'+(M.y2DSCR==null?'—':M.y2DSCR.toFixed(2)+'x')+'</b></div></div>' +
+    '</div></div>' +
+    '<div class="panel"><div class="panel-h">EOM Construction Draws &amp; Capitalized Interest</div><p style="font-size:12px;color:var(--muted)">Interest accrues on opening balances and capitalizes monthly. Construction draws occur at month-end and begin accruing the following month. Debt-funded origination fees are closing draws and accrue from month one. Permanent debt service uses ending balances.</p><div class="twrap"><table><thead><tr><th>Month</th><th class="num">Project Cost Draw</th><th class="num">Equity</th><th class="num">Mezz / Grant</th><th class="num">Senior Principal Draw</th><th class="num">Senior Principal to Date</th><th class="num">Senior Monthly Interest</th><th class="num">Senior Capitalized Interest</th><th class="num">Senior Ending Balance</th><th class="num">Mezz Principal to Date</th><th class="num">Mezz Monthly Interest</th><th class="num">Mezz Capitalized Interest</th><th class="num">Mezz Ending Balance</th><th class="num">Total Monthly Interest</th></tr></thead><tbody>' + drawRows + '</tbody></table></div></div>';
   } else if(activeTab==='projection'){
     v.innerHTML = \`<div class="panel"><div class="panel-h"><span>2-Year (24-Month) Operations, Maintenance &amp; Financial Projection</span><span>2-Yr NOI: \${fmtF(M.y1NOI+M.y2NOI)}</span></div>
     <div class="twrap"><table><thead><tr><th>Mo</th><th class="num">Occ %</th><th class="num">Effective Rev</th><th class="num">OpEx</th><th class="num">Maintenance</th><th class="num">CapEx Res</th><th class="num">NOI</th><th class="num">Debt Svc</th><th class="num">Net Cash Flow</th><th class="num">DSCR</th></tr></thead><tbody>
@@ -297,8 +310,16 @@ function render(){
         <div>Peak Electrical: <b>\${fmtN(M.peakKva,1)} kVA</b></div>
       </div>
       <div><p style="color:var(--muted);margin-bottom:6px">Capital Stack & Closeout</p>
-        <div>Senior Debt / Bond: <b>\${fmtF(M.srLoan)}</b></div>
-        <div>Construction Interest: <b>\${fmtF(M.intRes)}</b></div>
+        <div>Senior Principal Commitment: <b>\${fmtF(M.srLoan)}</b></div>
+        <div>Mezzanine / Grant Commitment: <b>\${fmtF(M.mezzCommit)}</b></div>
+        <div>Sponsor Equity Commitment: <b>\${fmtF(M.equityCommit)}</b></div>
+        <div>Senior Origination Fee (closing use): <b>\${fmtF(M.origFee)}</b></div>
+        <div>Fee Funded by Equity / Mezz / Senior: <b>\${fmtF(M.equityFee)} / \${fmtF(M.mezzFee)} / \${fmtF(M.seniorFee)}</b></div>
+        <div>Senior Capitalized Interest: <b>\${fmtF(M.seniorCapInt)}</b></div>
+        <div>Mezzanine Capitalized Interest: <b>\${fmtF(M.mezzCapInt)}</b></div>
+        <div>Senior Ending Balance: <b>\${fmtF(M.seniorEndBal)}</b></div>
+        <div>Mezzanine Ending Balance: <b>\${fmtF(M.mezzEndBal)}</b></div>
+        <div>Construction Interest Total: <b>\${fmtF(M.intRes)}</b></div>
         <div>Annual CapEx Reserve: <b>\${fmtF(M.capexYr)}/yr</b></div>
       </div>
     </div></div>
