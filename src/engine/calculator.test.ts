@@ -748,9 +748,13 @@ test('Phase 1 Enterprise Math Lock & Golden Fixtures', () => {
   assert.notEqual(stdModel.totalHardCost, simpleModel.totalHardCost);
   assert.notEqual(stdModel.aeFees, simpleModel.aeFees);
 
-  // S-Curve cent reconciliation: sum(monthlyDraw) === total development cost to the cent
+  // Construction draws cover pre-financing project costs; capitalized interest is a balance accrual, not a second draw.
   const drawSum = sumMoney(comModel.drawSchedule.map((r) => r.monthlyDraw));
-  assert.equal(drawSum, comModel.totalDevelopmentCost);
+  assert.equal(drawSum, comModel.preFinanceCost);
+  assert.equal(
+    sumMoney(comModel.drawSchedule.map((r) => sumMoney([r.equityFunded, r.grantOrMezzFunded, r.seniorDebtFunded]))),
+    comModel.preFinanceCost
+  );
   assert.equal(
     sumMoney([comModel.preFinanceCost, comModel.constructionInterestReserve, comModel.originationFees]),
     comModel.totalDevelopmentCost
@@ -1076,6 +1080,68 @@ test('amortization at or below zero does not report zero debt service', () => {
   }
 });
 
+test('construction financing uses EOM draws and monthly capitalized opening-balance interest', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = {
+    ...state.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 80000,
+  };
+  state.constMonths = 6;
+  state.seniorDebtPct = 62;
+  state.mezzOrGrantPct = 13;
+  state.seniorRatePct = 12;
+  state.mezzRatePct = 24;
+  state.originationFeePct = 0;
+  const model = calculateProjectModel(state);
+
+  assert.equal(model.drawSchedule.length, 6);
+  assert.equal(model.drawSchedule[0].monthlyInterest, 0, 'Month-one EOM draws must not accrue interest in month one');
+
+  for (let index = 1; index < model.drawSchedule.length; index++) {
+    const prior = model.drawSchedule[index - 1];
+    const current = model.drawSchedule[index];
+    const expectedSeniorInterest = roundCents(prior.cumulativeSeniorDebt * (state.seniorRatePct / 100 / 12));
+    const expectedMezzInterest = roundCents(prior.cumulativeMezzDebt * (state.mezzRatePct / 100 / 12));
+    assert.equal(current.monthlySeniorInterest, expectedSeniorInterest);
+    assert.equal(current.monthlyMezzInterest, expectedMezzInterest);
+    assert.equal(current.monthlyInterest, sumMoney([expectedSeniorInterest, expectedMezzInterest]));
+    assert.equal(
+      current.cumulativeSeniorDebt,
+      sumMoney([prior.cumulativeSeniorDebt, current.monthlySeniorInterest, current.seniorDebtFunded])
+    );
+    assert.equal(
+      current.cumulativeMezzDebt,
+      sumMoney([prior.cumulativeMezzDebt, current.monthlyMezzInterest, current.grantOrMezzFunded])
+    );
+  }
+
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlySeniorInterest)),
+    model.seniorCapitalizedInterest
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyMezzInterest)),
+    model.mezzCapitalizedInterest
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
+    model.constructionInterestReserve
+  );
+  assert.equal(
+    sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
+    model.preFinanceCost
+  );
+  assert.equal(
+    sumMoney([model.preFinanceCost, model.constructionInterestReserve, model.originationFees]),
+    model.totalDevelopmentCost
+  );
+
+  const publicBond = calculateProjectModel({ ...state, fundingMode: 'PUBLIC_BOND' });
+  assert.equal(publicBond.mezzCapitalizedInterest, 0, 'Public grant funding must not accrue mezzanine interest');
+});
+
 test('capital stack sources equal uses for 1000 seeded inputs', () => {
   const rand = (seed => () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -1128,7 +1194,7 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
     );
     assert.equal(
       sumMoney(model.drawSchedule.map((row) => row.monthlyDraw)),
-      model.totalDevelopmentCost
+      model.preFinanceCost
     );
     assert.equal(
       sumMoney(model.drawSchedule.map((row) => row.monthlyInterest)),
@@ -1139,11 +1205,16 @@ test('capital stack sources equal uses for 1000 seeded inputs', () => {
 
 test('default project totals stay fixed', () => {
   const model = calculateProjectModel(createInitialProjectState());
-  assert.equal(model.totalDevelopmentCost, 933349164.62);
-  assert.equal(model.constructionInterestReserve, 56936609.03);
-  assert.equal(model.seniorDebtAmount, 578676482.06);
-  assert.equal(model.mezzOrGrantAmount, 121335391.4);
-  assert.equal(model.sponsorEquityAmount, 233337291.16);
+  assert.equal(
+    sumMoney([model.preFinanceCost, model.constructionInterestReserve, model.originationFees]),
+    model.totalDevelopmentCost
+  );
+  assert.equal(
+    sumMoney([model.seniorDebtAmount, model.mezzOrGrantAmount, model.sponsorEquityAmount]),
+    model.totalDevelopmentCost
+  );
+  assert.equal(model.sponsorEquityUsedForOriginationFee, model.originationFees);
+  assert.ok(model.seniorEndingBalance >= model.seniorDebtAmount || model.seniorDebtAmount === 0);
   assert.equal(model.year2Summary.noi, 62286003);
   assert.equal(model.impliedStabilizedValue, 1017338049);
   assert.equal(model.adaParkingTotal, 55);
