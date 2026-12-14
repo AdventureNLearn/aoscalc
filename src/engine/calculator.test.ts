@@ -1227,7 +1227,7 @@ test('default project financing reconciles under EOM capitalization', () => {
   assert.equal(
     model.seniorEndingBalance,
     sumMoney([
-      model.drawSchedule.at(-1)?.cumulativeSeniorPrincipal ?? 0,
+      model.drawSchedule[model.drawSchedule.length - 1]?.cumulativeSeniorPrincipal ?? 0,
       model.seniorCapitalizedInterest,
     ])
   );
