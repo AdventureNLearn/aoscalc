@@ -90,20 +90,20 @@ export function collectInputErrors(state: ProjectState): ProjectInputCheck {
   for (const [key, raw, label] of feeRateInputs) {
     if (raw === undefined) continue;
     const value = Number(raw);
-    if (!Number.isFinite(value)) fail(check, key, label + ' must be a number.');
-    else if (value < 0 || value > 20) fail(check, key, label + ' must be between 0 and 20%.');
+    if (!Number.isFinite(value)) fail(check, key, label + ' must be a number.', true);
+    else if (value < 0 || value > 20) fail(check, key, label + ' must be between 0 and 20%.', true);
   }
   if (state.seniorOriginationFeeBasis !== undefined &&
       !['SENIOR_COMMITMENT', 'TOTAL_DEBT_COMMITMENTS'].includes(state.seniorOriginationFeeBasis)) {
-    fail(check, 'seniorOriginationFeeBasis', 'Select a valid senior fee calculation basis.');
+    fail(check, 'seniorOriginationFeeBasis', 'Select a valid senior fee calculation basis.', true);
   }
   if (state.mezzOriginationFeeBasis !== undefined &&
       !['MEZZ_COMMITMENT', 'TOTAL_DEBT_COMMITMENTS'].includes(state.mezzOriginationFeeBasis)) {
-    fail(check, 'mezzOriginationFeeBasis', 'Select a valid mezzanine fee calculation basis.');
+    fail(check, 'mezzOriginationFeeBasis', 'Select a valid mezzanine fee calculation basis.', true);
   }
   if (state.mezzOriginationFeeAppliesToGrant !== undefined &&
       typeof state.mezzOriginationFeeAppliesToGrant !== 'boolean') {
-    fail(check, 'mezzOriginationFeeAppliesToGrant', 'Grant fee eligibility must be explicitly true or false.');
+    fail(check, 'mezzOriginationFeeAppliesToGrant', 'Grant fee eligibility must be explicitly true or false.', true);
   }
 
   const senior = Number(state.seniorDebtPct);
