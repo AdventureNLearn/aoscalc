@@ -1168,6 +1168,63 @@ test('construction financing uses EOM draws and monthly capitalized opening-bala
   assert.equal(publicBond.mezzCapitalizedInterest, 0, 'Public grant funding must not accrue mezzanine interest');
 });
 
+test('origination fees fund at closing and only debt-funded fee balances earn opening-balance interest', () => {
+  const state = createBlankProjectState('TX');
+  state.useTypes[0] = {
+    ...state.useTypes[0],
+    active: true,
+    type: 'Commercial_Office',
+    gsf: 100000,
+  };
+  state.constMonths = 6;
+  state.seniorDebtPct = 95;
+  state.mezzOrGrantPct = 5;
+  state.seniorRatePct = 12;
+  state.mezzRatePct = 18;
+  state.originationFeePct = 3;
+
+  const privateModel = calculateProjectModel({ ...state, fundingMode: 'PRIVATE_LOAN' });
+  assert.equal(
+    sumMoney([
+      privateModel.sponsorEquityUsedForOriginationFee,
+      privateModel.mezzUsedForOriginationFee,
+      privateModel.seniorUsedForOriginationFee,
+    ]),
+    privateModel.originationFees
+  );
+
+  const seniorOpeningFee = privateModel.seniorUsedForOriginationFee;
+  const mezzOpeningFee = privateModel.mezzUsedForOriginationFee;
+  const expectedMonthOneSeniorInterest = roundCents(
+    seniorOpeningFee * (privateModel.effectiveSeniorRatePct / 100 / 12)
+  );
+  const expectedMonthOneMezzInterest = roundCents(
+    mezzOpeningFee * (state.mezzRatePct / 100 / 12)
+  );
+  assert.equal(privateModel.drawSchedule[0].monthlySeniorInterest, expectedMonthOneSeniorInterest);
+  assert.equal(privateModel.drawSchedule[0].monthlyMezzInterest, expectedMonthOneMezzInterest);
+  assert.equal(
+    privateModel.drawSchedule[0].cumulativeSeniorPrincipal,
+    sumMoney([seniorOpeningFee, privateModel.drawSchedule[0].seniorDebtFunded])
+  );
+  assert.equal(
+    privateModel.drawSchedule[0].cumulativeMezzPrincipal,
+    sumMoney([mezzOpeningFee, privateModel.drawSchedule[0].grantOrMezzFunded])
+  );
+
+  const publicModel = calculateProjectModel({ ...state, fundingMode: 'PUBLIC_BOND' });
+  assert.equal(publicModel.mezzCapitalizedInterest, 0);
+  assert.equal(publicModel.drawSchedule[0].monthlyMezzInterest, 0);
+  assert.equal(
+    sumMoney([
+      publicModel.sponsorEquityUsedForOriginationFee,
+      publicModel.mezzUsedForOriginationFee,
+      publicModel.seniorUsedForOriginationFee,
+    ]),
+    publicModel.originationFees
+  );
+});
+
 test('capital stack sources equal uses for 1000 seeded inputs', () => {
   const rand = (seed => () => {
     seed = (seed + 0x6d2b79f5) | 0;

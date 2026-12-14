@@ -375,7 +375,7 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
               <dd className="font-mono tabular-nums">{money(model.seniorCapitalizedInterest)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-slate-600 dark:text-slate-400">Mezzanine Capitalized Interest</dt>
+              <dt className="text-slate-600 dark:text-slate-400">Mezzanine / Grant Capitalized Interest</dt>
               <dd className="font-mono tabular-nums">{money(model.mezzCapitalizedInterest)}</dd>
             </div>
             <div className="flex justify-between">
