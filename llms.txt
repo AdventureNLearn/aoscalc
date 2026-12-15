@@ -34,11 +34,13 @@
    - `+ designContingency + constContingency + ownerContingency + escalationAllowance` (each additive on `directTradeSubtotal`)
    - `+ approvedChangeOrdersTotal`
    - `= totalHardCost`
+   - `escalationAllowance` compounds the annual `escalationPct` to the construction midpoint: `contingencyBase * ((1 + escalationPct / 100) ^ (scheduledMonths / 24) - 1)`, reported as `effectiveEscalationPct`. `scheduledMonths = round(constMonths + approved change-order daysAdded / 30)`, clamped to 3 to 72, and is also the construction draw duration. `contingencyBase` is the burdened construction subtotal in `STANDARD_COMMERCIAL` mode and `directTradeSubtotal` otherwise.
    - `+ aeFees + permitsAndInspections + developerFee = totalSoftCost`
    - `+ landCost + ffeCost + operatingReserve = preFinanceCost`
    - `+ constructionInterestReserve + originationFees = totalDevelopmentCost`
 5. **Construction Financing (EOM / Capitalized Interest):**
-   - Senior, mezzanine/grant, and sponsor equity amounts are principal/funding commitments sized as percentages of total development cost; capitalized interest is not included in those commitment amounts.
+   - Senior, mezzanine/grant, and sponsor equity amounts are principal/funding commitments sized as percentages of total development cost (`seniorDebtAmount = roundCents(totalDevelopmentCost * seniorDebtPct / 100)`), not of `preFinanceCost`; capitalized interest is not included in those commitment amounts.
+   - Because commitments, closing costs, and capitalized interest depend on each other, `totalDevelopmentCost` is solved as a cent-exact fixed point (`preFinanceCost + closing costs + capitalized interest`). A one-cent rounding cycle is settled in the sponsor equity commitment. If no solution is reached, the calculation is blocked with a financing error.
    - Financing closing-cost assumptions are explicit: senior origination fee rate and basis, mezzanine origination fee rate and basis, grant eligibility for mezzanine fees, and a separate public-bond issuance-cost rate.
    - Backward compatibility: projects without the newer fields retain the legacy senior-commitment-only origination fee using `originationFeePct`; mezzanine fee and bond issuance cost default to 0%.
    - Senior fee basis defaults to senior commitment only. Mezzanine fee basis defaults to mezzanine commitment only. Grant commitments are excluded from mezzanine lender fees unless the user explicitly enables that assumption.
@@ -52,6 +54,12 @@
 6. **Civil-Only Guard:** When `totalBuildingGSF === 0`, building-only metrics (`buildingHeightFt`, `fireFlowGPM`, `sprinklerHeadsCount`, `elevatorsCount`, `belowGradeExcavationCY`) return `0`.
 7. **Compliance Default:** Unreviewed items in `complianceAuditStatus` default to `'In Review'` (not `'Compliant'`).
 8. **Buyout Variance:** Awarded `bids` compute `awardedBidsTotal`, `awardedTradesBudgetTotal`, and `awardedBidsVariance` without mutating conceptual CSI budgets.
+9. **Operating Projection & Exit Value:**
+   - `netOperatingIncome = effectiveGrossIncome - operatingExpenses - maintenanceCost`. The CapEx replacement reserve (`capExReserve`, from `CAPEX_ASSET_CLASSES`) is deducted below NOI: `netCashFlow = netOperatingIncome - capExReserve - debtService`.
+   - `stabilizedYieldOnCostPct = year2Summary.noi / totalDevelopmentCost * 100`; `year2DSCR = year2Summary.noi / annualPermanentDebtService`.
+   - `impliedStabilizedValue = roundCents(year2Summary.noi / (exitCapRatePct / 100) * (1 - exitSaleCostPct / 100))`. New projects default `exitSaleCostPct` to `2` (an editable placeholder, not a sourced market rate; valid range 0 to 15). Saved or imported projects that omit `exitSaleCostPct` use the legacy value `0` (`LEGACY_EXIT_SALE_COST_PCT`) in the engine, validation, and browser hydration, so they keep the exit value they had before the field existed.
+   - `breakevenMonth` is the first projection month whose `cumulativeCashFlow >= 0` (cumulative recovery), not the first month with non-negative `netCashFlow`; `null` when not reached within 24 months.
+10. **Nullable Computed Fields (Compatibility):** These fields are `number | null`: `MonthlyProjectionRow.debtService`, `netCashFlow`, `cumulativeCashFlow`, `dscr`; `ComputedProjectModel.monthlyPermanentDebtService`, `annualPermanentDebtService`, `year1Summary.debtService`, `year1Summary.netCashFlow`, `year2Summary.debtService`, `year2Summary.netCashFlow`, `year2DSCR`, `impliedStabilizedValue` (plus `breakevenMonth`, which was already nullable). Debt-service fields and their dependents are `null` when `permAmortYrs` is not a positive number; `impliedStabilizedValue` is `null` when `exitCapRatePct` is not greater than 0. `null` means not computable for the current inputs, never zero; consumers must check for `null` before formatting or comparing and display a dash or blank.
 
 ## Usage Constraints & Disclaimer
 - Built-in rates and engineering sizing are **Editable Baseline Benchmarks / Conceptual ROM** only—not live vendor quotes, binding bids, permit submittals, or PE-stamped engineering calculations.

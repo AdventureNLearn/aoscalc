@@ -1,4 +1,4 @@
-import { FACILITY_ARCHETYPES } from '../data/archetypes';
+import { FACILITY_ARCHETYPES, LEGACY_EXIT_SALE_COST_PCT } from '../data/archetypes';
 import { US_JURISDICTIONS } from '../data/jurisdictions';
 import { ProjectState } from '../types/project';
 
@@ -72,9 +72,10 @@ export function collectInputErrors(state: ProjectState): ProjectInputCheck {
   ];
 
   for (const [key, min, max, message] of ranges) {
-    // Older saved projects predate the explicit exit-sale-cost field; preserve the historical 2% default.
+    // Issues/Problems Found: A saved project with no exit sale cost field was checked as if it had the 2% default for new projects.
+    // Fix/Solution Applied: Check a missing exit sale cost as the legacy 0% that the calculator uses for it. (Batboy_Supreme)
     const value = key === 'exitSaleCostPct' && state.exitSaleCostPct === undefined
-      ? 2
+      ? LEGACY_EXIT_SALE_COST_PCT
       : state[key];
     const numeric = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(numeric)) {
