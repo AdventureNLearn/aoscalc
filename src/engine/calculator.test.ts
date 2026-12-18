@@ -35,6 +35,7 @@ import {
 } from './localAhj';
 import { STATE_LOCAL_SUGGESTIONS } from '../data/localAhjProfiles';
 import { generateStandaloneHtml } from './standaloneExporter';
+import { normalizeHydratedProjectState } from './projectHydration';
 
 test('includes all 50 US states, DC, and 5 US territories (56 jurisdictions) with full specialty code profiles', () => {
   assert.equal(JURISDICTION_LIST.length, 56);
@@ -1508,4 +1509,23 @@ test('total debt commitment basis is explicit and malformed fee assumptions bloc
   });
   assert.equal(invalid.calculationBlocked, true);
   assert.ok(invalid.fieldErrors.seniorOriginationFeePct);
+});
+
+test('project hydration loads a legacy project without exit sale cost at 0% and keeps 2% for a new project', () => {
+  const newProject = createInitialProjectState();
+  assert.equal(newProject.exitSaleCostPct, 2);
+  assert.equal(normalizeHydratedProjectState(newProject).exitSaleCostPct, 2);
+  assert.equal(
+    normalizeHydratedProjectState({ ...newProject, exitSaleCostPct: 5 }).exitSaleCostPct,
+    5
+  );
+
+  const { exitSaleCostPct: _omitted, ...legacySavedProject } = newProject;
+  const hydratedLegacy = normalizeHydratedProjectState(legacySavedProject);
+  assert.equal(hydratedLegacy.exitSaleCostPct, LEGACY_EXIT_SALE_COST_PCT);
+  assert.equal(hydratedLegacy.exitSaleCostPct, 0);
+  assert.equal(
+    calculateProjectModel(hydratedLegacy).impliedStabilizedValue,
+    calculateProjectModel({ ...newProject, exitSaleCostPct: 0 }).impliedStabilizedValue
+  );
 });

@@ -8,7 +8,7 @@ How did I get the figures? All examples use the default sample project the calcu
 
 What did the old code do? It took the escalation rate as a flat percent of the construction cost, no matter how long the job ran. A 6 month job and a 48 month job got the same allowance.
 
-Why was that limited? Construction money is spent accross the schedule, so cost growth depends on how long the job runs. A flat percent understates escalation on long jobs and overstates it on short ones.
+Why was that limited? Construction money is spent across the schedule, so cost growth depends on how long the job runs. A flat percent understates escalation on long jobs and overstates it on short ones.
 
 What does the new method do? It compounds the annual rate to the midpoint of the schedule. The sample project runs 30 months, so the midpoint is 15 months, or 1.25 years. At 3.8% a year that gives 4.77% instead of 3.8%. Approved change order days are added to the schedule at 30 days a month, so they move the midpoint. They also set the construction draw length. On the sample project they do not change the 30 month schedule.
 
@@ -25,7 +25,7 @@ What covers it in the tests? The test **escalation compounds to the construction
 
 2. Debt sized on total development cost
 
-What did the old code do? It sized the senior and mezzanine loans on cost before financing, then added construction interest and loan fees on top. Equity covered whatver was left. So a 62% senior entry ended up as a smaller share of the full project cost. On current main with only the old sizing put back, the senior loan is $539,787,990.28 against a total cost of $928,232,513.38, which is 58.15% instead of 62%. On the old main code itself the figure was 58.10%. That is the source of the about 58% in my earlier note.
+What did the old code do? It sized the senior and mezzanine loans on cost before financing, then added construction interest and loan fees on top. Equity covered whatever was left. So a 62% senior entry ended up as a smaller share of the full project cost. On current main with only the old sizing put back, the senior loan is $539,787,990.28 against a total cost of $928,232,513.38, which is 58.15% instead of 62%. On the old main code itself the figure was 58.10%. That is the source of the about 58% in my earlier note.
 
 Why was that limited? Interest and fees are project costs, and the loan amounts and the financing costs depend on each other. Sizing on cost before financing quietly shifts part of the entered loan percentage onto equity.
 
@@ -85,7 +85,7 @@ Before and after on the sample project, with everything else at current main:
 Exit value with no sale cost: $1,038,100,050.00. Exit value at 2%: $1,017,338,049.00. The difference is $20,762,001.00.
 Nothing else changes: NOI, cash flow, DSCR, yield on cost and total cost are the same.
 
-What covers it in the tests? The test **capital reserve sits below NOI and sale cost is deducted from exit value** checks the 2% default and its deduction. The test from your PR #11 is updated and renamed **legacy project payloads without exit sale cost use the legacy 0% sale cost**. It checks that an old project gets no sale cost error, matches a project set to 0%, and differs from a new project. A new test, **a legacy payload without exit sale cost reproduces the exit value with no sale cost deducted**, checks the old project value against the gross cap rate value, $1,038,100,050.00, and the new project value at 2%, $1,017,338,049.00. The engine tests do not cover the browser loading path, because the test suite has no setup for the app screens.
+What covers it in the tests? The test **capital reserve sits below NOI and sale cost is deducted from exit value** checks the 2% default and its deduction. The test from your PR #11 is updated and renamed **legacy project payloads without exit sale cost use the legacy 0% sale cost**. It checks that an old project gets no sale cost error, matches a project set to 0%, and differs from a new project. A new test, **a legacy payload without exit sale cost reproduces the exit value with no sale cost deducted**, checks the old project value against the gross cap rate value, $1,038,100,050.00, and the new project value at 2%, $1,017,338,049.00. A new test, **project hydration loads a legacy project without exit sale cost at 0% and keeps 2% for a new project**, checks the loading path itself. It moves the loading function out of App.tsx into its own module, src/engine/projectHydration.ts, without changing what it does, and checks that a saved or imported project with no sale cost field loads at 0%, that a new project keeps 2%, and that a saved project that already has a sale cost keeps the value it has.
 
 5. Breakeven on cumulative cash flow
 
@@ -104,8 +104,8 @@ No other figure changes.
 
 The label in the app still just says Breakeven. It should either say that it is cumulative or keep the old metric under its own name. I have not changed the label in this piece.
 
-What covers it in the tests? The test **breakeven is the first month cumulative cash flow turns non-negative** uses a project where the two metrics land in diffrent months. The new sample project test checks that breakeven is not reached and that month 13 is the first month of zero or better cash flow. With the old metric put back, three tests fail.
+What covers it in the tests? The test **breakeven is the first month cumulative cash flow turns non-negative** uses a project where the two metrics land in different months. The new sample project test checks that breakeven is not reached and that month 13 is the first month of zero or better cash flow. With the old metric put back, three tests fail.
 
-What else is in this change? Both llms.txt files are updated with the same text, as CONTRIBUTING.md asks. They cover the escalation midpoint method, debt sizing on total cost as your current method works, the reserve below NOI, the exit sale cost and legacy 0%, cumulative breakeven, and the twelve fields that can now be empty (number or null), with a compatibility note. With these changes the typecheck passes, all 51 tests pass, and the production build completes.
+What else is in this change? Both llms.txt files are updated with the same text, as CONTRIBUTING.md asks. They cover the escalation midpoint method, debt sizing on total cost as your current method works, the reserve below NOI, the exit sale cost and legacy 0%, cumulative breakeven, and the twelve fields that can now be empty (number or null), with a compatibility note. With these changes the typecheck passes, all 52 tests pass, and the production build completes.
 
 Batboy_Supreme
