@@ -210,12 +210,14 @@ export const ProjectionTab: React.FC<ProjectionTabProps> = ({
               {money(model.twoYearCumulativeNOI)}
             </div>
           </div>
-          <div>
+          {/* Issues/Problems Found: The card said Breakeven and showed Post-M24, but breakeven is now measured on cumulative cash flow, and Post-M24 did not say that it was never reached in the projection. */}
+          {/* Fix/Solution Applied: The label says Cumulative Breakeven, a tooltip explains it, and a project that does not recover within the projection shows Not reached by M24. (Batboy_Supreme) */}
+          <div title="First month in which cumulative net cash flow reaches zero or better within the 24-month projection.">
             <div className="text-slate-500 dark:text-slate-400">
-              Breakeven / Exit Value (net of sale cost)
+              Cumulative Breakeven / Exit Value (net of sale cost)
             </div>
             <div className="font-mono tabular-nums font-bold text-sm mt-0.5">
-              {model.breakevenMonth ? `Month ${model.breakevenMonth}` : 'Post-M24'} ·{' '}
+              {model.breakevenMonth ? `Month ${model.breakevenMonth}` : 'Not reached by M24'} ·{' '}
               {model.impliedStabilizedValue == null
                 ? '—'
                 : moneyC(model.impliedStabilizedValue)}
