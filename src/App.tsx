@@ -46,10 +46,8 @@ import {
   applyLocalAhjPreset,
   applyStateChangeWithLocalReset,
   clearLocalJurisdiction,
-  clampLocalCciAdj,
-  clampLocalTaxAdd,
-  sanitizeLocationText,
 } from './engine/localAhj';
+import { normalizeHydratedProjectState } from './engine/projectHydration';
 import { ProjectState, RoleId, TabId, UseTypeSlot } from './types/project';
 
 const STORAGE_KEY = 'MERIDIAN_AEECDFM_STATE_V1';
@@ -157,40 +155,6 @@ const NAV_MODULES: NavModule[] = [
     icon: Scale,
   },
 ];
-
-function normalizeHydratedProjectState(raw: Partial<ProjectState>): ProjectState {
-  const base = createInitialProjectState();
-  const merged: ProjectState = {
-    ...base,
-    ...raw,
-    countyName: sanitizeLocationText(raw.countyName),
-    cityName: sanitizeLocationText(raw.cityName),
-    localAhjPresetId: sanitizeLocationText(raw.localAhjPresetId, 48),
-    localCciAdjPct: clampLocalCciAdj(raw.localCciAdjPct),
-    localTaxAddPct: clampLocalTaxAdd(raw.localTaxAddPct),
-    localCodeNote: sanitizeLocationText(raw.localCodeNote, 160),
-  };
-  if (Array.isArray(raw.useTypes) && raw.useTypes.length > 0) {
-    merged.useTypes = base.useTypes.map((fallbackSlot, idx) => {
-      const incoming = raw.useTypes?.[idx];
-      if (!incoming) return fallbackSlot;
-      // Issues/Problems Found: An imported use type that was not in the library was replaced, so the file looked like a valid office or the slot default.
-      // Fix/Solution Applied: Keep the imported type string and let the calculator report it as an unknown use type. (Batboy_Supreme)
-      const validType =
-        typeof incoming.type === 'string' && incoming.type
-          ? incoming.type
-          : fallbackSlot.type;
-      return {
-        ...fallbackSlot,
-        ...incoming,
-        id: idx + 1,
-        type: validType,
-        customLabel: typeof incoming.customLabel === 'string' ? incoming.customLabel : '',
-      };
-    });
-  }
-  return merged;
-}
 
 export default function App() {
   const [projectState, setProjectState] = useState<ProjectState>(() => {

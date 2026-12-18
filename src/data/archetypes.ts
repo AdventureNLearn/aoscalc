@@ -1146,6 +1146,10 @@ export interface ScenarioPreset {
   apply: (base: ProjectState) => ProjectState;
 }
 
+// Issues/Problems Found: Projects saved before the exit sale cost field existed had no sale cost, but the missing field was being filled with the 2% default for new projects.
+// Fix/Solution Applied: One shared legacy value of 0% for a saved project that has no sale cost field, so it keeps the exit value it showed before. New projects still start at 2%. (Batboy_Supreme)
+export const LEGACY_EXIT_SALE_COST_PCT = 0;
+
 export function createInitialProjectState(): ProjectState {
   return {
     projectName: 'Pro Sports Stadium & Entertainment District',

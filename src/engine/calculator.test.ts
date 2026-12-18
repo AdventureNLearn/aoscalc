@@ -8,6 +8,7 @@ import {
   createBlankProjectState,
   createInitialProjectState,
   FACILITY_ARCHETYPES,
+  LEGACY_EXIT_SALE_COST_PCT,
   SCENARIO_PRESETS,
   USE_TYPE_SECTORS,
 } from '../data/archetypes';
@@ -34,6 +35,7 @@ import {
 } from './localAhj';
 import { STATE_LOCAL_SUGGESTIONS } from '../data/localAhjProfiles';
 import { generateStandaloneHtml } from './standaloneExporter';
+import { normalizeHydratedProjectState } from './projectHydration';
 
 test('includes all 50 US states, DC, and 5 US territories (56 jurisdictions) with full specialty code profiles', () => {
   assert.equal(JURISDICTION_LIST.length, 56);
@@ -1368,14 +1370,63 @@ test('standalone export uses the live calculator and cent-rounded lines tie to t
 
 
 
-test('legacy project payloads without exit sale cost preserve the historical 2% assumption', () => {
+test('legacy project payloads without exit sale cost use the legacy 0% sale cost', () => {
   const state = createInitialProjectState();
   const { exitSaleCostPct: _omitted, ...legacyPayload } = state;
   const legacyModel = calculateProjectModel(legacyPayload as unknown as typeof state);
-  const currentModel = calculateProjectModel({ ...state, exitSaleCostPct: 2 });
+  const zeroModel = calculateProjectModel({ ...state, exitSaleCostPct: 0 });
+  const newProjectModel = calculateProjectModel(state);
 
+  assert.equal(LEGACY_EXIT_SALE_COST_PCT, 0);
+  assert.equal(state.exitSaleCostPct, 2);
   assert.equal(legacyModel.inputErrors.some((message) => message.toLowerCase().includes('exit sale cost')), false);
-  assert.equal(legacyModel.impliedStabilizedValue, currentModel.impliedStabilizedValue);
+  assert.equal(legacyModel.impliedStabilizedValue, zeroModel.impliedStabilizedValue);
+  assert.notEqual(legacyModel.impliedStabilizedValue, newProjectModel.impliedStabilizedValue);
+});
+
+test('a legacy payload without exit sale cost reproduces the exit value with no sale cost deducted', () => {
+  const state = createInitialProjectState();
+  const { exitSaleCostPct: _omitted, ...legacyPayload } = state;
+  const legacyModel = calculateProjectModel(legacyPayload as unknown as typeof state);
+  const grossCapRateValue = roundCents(legacyModel.year2Summary.noi / (state.exitCapRatePct / 100));
+
+  assert.equal(legacyModel.impliedStabilizedValue, grossCapRateValue);
+  assert.equal(legacyModel.impliedStabilizedValue, 1038100050);
+  assert.equal(calculateProjectModel(state).impliedStabilizedValue, 1017338049);
+});
+
+test('default project pins the documented method figures for each PR #1 calculation change', () => {
+  const state = createInitialProjectState();
+  const model = calculateProjectModel(state);
+
+  // Escalation compounded to the construction midpoint (30 months, 3.8% a year).
+  assert.equal(model.escalationAllowance, 28797469.31);
+  assert.equal(model.effectiveEscalationPct, (Math.pow(1.038, 30 / 24) - 1) * 100);
+  assert.notEqual(model.escalationAllowance, 22930075.45);
+
+  // Debt commitments sized on total development cost, not on cost before financing.
+  assert.equal(model.preFinanceCost, 870625790.77);
+  assert.equal(model.totalDevelopmentCost, 927185412.93);
+  assert.equal(model.seniorDebtAmount, 574854956.02);
+  assert.equal(model.mezzOrGrantAmount, 120534103.68);
+  assert.equal(model.seniorDebtAmount, roundCents(model.totalDevelopmentCost * 0.62));
+  assert.notEqual(model.seniorDebtAmount, roundCents(model.preFinanceCost * 0.62));
+
+  // Capital reserve below NOI; ratios pinned to the exact values.
+  assert.equal(model.year2Summary.noi, 62286003);
+  assert.equal(model.year2Summary.capEx, 6866385.04);
+  assert.equal(model.stabilizedYieldOnCostPct, 6.71775053095043);
+  assert.equal(model.year2DSCR, 1.143204260538496);
+  assert.equal(model.annualPermanentDebtService, 54483704.4);
+
+  // Exit value net of the 2% default sale cost.
+  assert.equal(model.impliedStabilizedValue, 1017338049);
+
+  // Breakeven on cumulative cash flow: not reached in 24 months, although month 13 is the first month with non-negative cash flow.
+  assert.equal(model.breakevenMonth, null);
+  const firstNonNegativeMonth = model.months24.find((row) => row.netCashFlow != null && row.netCashFlow >= 0);
+  assert.equal(firstNonNegativeMonth?.month, 13);
+  assert.equal(model.months24[23].cumulativeCashFlow, -5756534.5);
 });
 
 test('legacy financing projects preserve senior-only origination fee behavior by default', () => {
@@ -1458,4 +1509,23 @@ test('total debt commitment basis is explicit and malformed fee assumptions bloc
   });
   assert.equal(invalid.calculationBlocked, true);
   assert.ok(invalid.fieldErrors.seniorOriginationFeePct);
+});
+
+test('project hydration loads a legacy project without exit sale cost at 0% and keeps 2% for a new project', () => {
+  const newProject = createInitialProjectState();
+  assert.equal(newProject.exitSaleCostPct, 2);
+  assert.equal(normalizeHydratedProjectState(newProject).exitSaleCostPct, 2);
+  assert.equal(
+    normalizeHydratedProjectState({ ...newProject, exitSaleCostPct: 5 }).exitSaleCostPct,
+    5
+  );
+
+  const { exitSaleCostPct: _omitted, ...legacySavedProject } = newProject;
+  const hydratedLegacy = normalizeHydratedProjectState(legacySavedProject);
+  assert.equal(hydratedLegacy.exitSaleCostPct, LEGACY_EXIT_SALE_COST_PCT);
+  assert.equal(hydratedLegacy.exitSaleCostPct, 0);
+  assert.equal(
+    calculateProjectModel(hydratedLegacy).impliedStabilizedValue,
+    calculateProjectModel({ ...newProject, exitSaleCostPct: 0 }).impliedStabilizedValue
+  );
 });
