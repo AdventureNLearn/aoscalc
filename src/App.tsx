@@ -51,6 +51,7 @@ import {
   sanitizeLocationText,
 } from './engine/localAhj';
 import { ProjectState, RoleId, TabId, UseTypeSlot } from './types/project';
+import { loadModule, shouldLoadCalculatorEngine } from './moduleLoading';
 
 const STORAGE_KEY = 'MERIDIAN_AEECDFM_STATE_V1';
 const THEME_KEY = 'MERIDIAN_AEECDFM_THEME_V1';
@@ -257,21 +258,22 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [projectState]);
 
+  // Issues/Problems Found: The calculator engine import ran again on every tab change, even after the engine had loaded.
+  // Fix/Solution Applied: Skip the import once the engine is loaded. If a load fails, the engine stays unloaded, so the next tab change tries again and the error notice still shows. (Batboy_Supreme)
   useEffect(() => {
-    if (activeTab === 'landing') return;
+    if (!shouldLoadCalculatorEngine(activeTab, engine != null)) return;
     let cancel = false;
     setEngineError(null);
-    import('./engine/calculator')
-      .then((mod) => {
-        if (!cancel) setEngine(mod);
-      })
-      .catch(() => {
-        if (!cancel) setEngineError('The calculation engine could not be loaded. Check your connection and refresh the application.');
-      });
+    void loadModule(
+      () => import('./engine/calculator'),
+      (mod) => setEngine(mod),
+      () => setEngineError('The calculation engine could not be loaded. Check your connection and refresh the application.'),
+      () => cancel
+    );
     return () => {
       cancel = true;
     };
-  }, [activeTab]);
+  }, [activeTab, engine]);
 
   const model = useMemo(
     () => (engine && activeTab !== 'landing' ? engine.calculateProjectModel(calcState) : null),
@@ -361,8 +363,9 @@ export default function App() {
   };
 
   const handleExportStandaloneHtml = () => {
-    void import('./engine/standaloneExporter')
-      .then(({ generateStandaloneHtml }) => {
+    void loadModule(
+      () => import('./engine/standaloneExporter'),
+      ({ generateStandaloneHtml }) => {
         const html = generateStandaloneHtml(projectState);
         const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
         const url = URL.createObjectURL(blob);
@@ -375,10 +378,9 @@ export default function App() {
         a.click();
         URL.revokeObjectURL(url);
         showNotice('Downloaded standalone offline HTML calculator.');
-      })
-      .catch(() => {
-        showNotice('Standalone export could not be loaded. Refresh the application and try again.');
-      });
+      },
+      () => showNotice('Standalone export could not be loaded. Refresh the application and try again.')
+    );
   };
 
   const handleSaveJson = () => {

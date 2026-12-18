@@ -27,6 +27,8 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
   // Fix/Solution Applied: Added an exit sale cost percent next to the cap rate. (Batboy_Supreme)
   // Issues/Problems Found: The mezzanine rate was used in debt service but the financing screen had no field for it.
   // Fix/Solution Applied: Added a mezzanine rate input next to the mezzanine percent. (Batboy_Supreme)
+  // Issues/Problems Found: Most financing inputs were plain number boxes that silently clamped or replaced what was typed, for example a 120% senior LTC became 95% and a 0-month draw duration became 24 months, with no message.
+  // Fix/Solution Applied: Those inputs use NumericField with the same ranges as validateProject.ts, so an invalid entry shows an inline error and is not committed. Amortization has no range on the field, so an invalid term still reaches validation and blocks the calculation as before. (Batboy_Supreme)
   return (
     <div className="space-y-6">
       <DscrWarning model={model} />
@@ -69,118 +71,64 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-          <div>
-            <label
-              htmlFor="fin-land"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Land / ROW Acquisition ($)
-            </label>
-            <input
-              id="fin-land"
-              type="number"
-              min={0}
-              placeholder="0"
-              value={state.landCost === 0 ? '' : state.landCost}
-              onChange={(e) => onUpdateState('landCost', Math.max(0, Number(e.target.value) || 0))}
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-ffe"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              FF&E / Specialty Equip ($)
-            </label>
-            <input
-              id="fin-ffe"
-              type="number"
-              min={0}
-              placeholder="0"
-              value={state.ffeCost === 0 ? '' : state.ffeCost}
-              onChange={(e) => onUpdateState('ffeCost', Math.max(0, Number(e.target.value) || 0))}
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-res"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Operating Deficit Reserve ($)
-            </label>
-            <input
-              id="fin-res"
-              type="number"
-              min={0}
-              placeholder="0"
-              value={state.operatingReserve === 0 ? '' : state.operatingReserve}
-              onChange={(e) =>
-                onUpdateState('operatingReserve', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-sr-ltc"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              {state.fundingMode === 'PUBLIC_BOND' ? 'Revenue Bond LTC (%)' : 'Senior Loan LTC (%)'}
-            </label>
-            <input
-              id="fin-sr-ltc"
-              type="number"
-              min={0}
-              max={95}
-              value={state.seniorDebtPct}
-              onChange={(e) =>
-                onUpdateState('seniorDebtPct', Math.min(95, Math.max(0, Number(e.target.value) || 0)))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-sr-rate"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Base Construction Rate (%)
-            </label>
-            <input
-              id="fin-sr-rate"
-              type="number"
-              step={0.1}
-              min={0}
-              value={state.seniorRatePct}
-              onChange={(e) =>
-                onUpdateState('seniorRatePct', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-mezz"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              {state.fundingMode === 'PUBLIC_BOND'
-                ? 'Federal/State Grant (%)'
-                : 'Mezzanine / Pref Eq (%)'}
-            </label>
-            <input
-              id="fin-mezz"
-              type="number"
-              min={0}
-              max={50}
-              value={state.mezzOrGrantPct}
-              onChange={(e) =>
-                onUpdateState('mezzOrGrantPct', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
+          <NumericField
+            id="fin-land"
+            label="Land / ROW Acquisition ($)"
+            value={state.landCost}
+            min={0}
+            externalError={model.fieldErrors.landCost}
+            onCommit={(next) => onUpdateState('landCost', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-ffe"
+            label="FF&E / Specialty Equip ($)"
+            value={state.ffeCost}
+            min={0}
+            externalError={model.fieldErrors.ffeCost}
+            onCommit={(next) => onUpdateState('ffeCost', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-res"
+            label="Operating Deficit Reserve ($)"
+            value={state.operatingReserve}
+            min={0}
+            externalError={model.fieldErrors.operatingReserve}
+            onCommit={(next) => onUpdateState('operatingReserve', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-sr-ltc"
+            label={state.fundingMode === 'PUBLIC_BOND' ? 'Revenue Bond LTC (%)' : 'Senior Loan LTC (%)'}
+            value={state.seniorDebtPct}
+            min={0}
+            max={95}
+            externalError={model.fieldErrors.seniorDebtPct}
+            onCommit={(next) => onUpdateState('seniorDebtPct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-sr-rate"
+            label="Base Construction Rate (%)"
+            value={state.seniorRatePct}
+            min={0}
+            max={25}
+            step={0.1}
+            externalError={model.fieldErrors.seniorRatePct}
+            onCommit={(next) => onUpdateState('seniorRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-mezz"
+            label={state.fundingMode === 'PUBLIC_BOND' ? 'Federal/State Grant (%)' : 'Mezzanine / Pref Eq (%)'}
+            value={state.mezzOrGrantPct}
+            min={0}
+            max={100}
+            externalError={model.fieldErrors.mezzOrGrantPct}
+            onCommit={(next) => onUpdateState('mezzOrGrantPct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <NumericField
             id="fin-mezz-rate"
             label="Mezzanine Rate (%)"
@@ -192,61 +140,37 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             onCommit={(next) => onUpdateState('mezzRatePct', next)}
             className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
           />
-          <div>
-            <label
-              htmlFor="fin-months"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Draw Duration (Months)
-            </label>
-            <input
-              id="fin-months"
-              type="number"
-              min={3}
-              max={72}
-              value={state.constMonths}
-              onChange={(e) =>
-                onUpdateState('constMonths', Math.max(3, Number(e.target.value) || 24))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-perm-rate"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Permanent Takeout Rate (%)
-            </label>
-            <input
-              id="fin-perm-rate"
-              type="number"
-              step={0.05}
-              min={0}
-              value={state.permRatePct}
-              onChange={(e) =>
-                onUpdateState('permRatePct', Math.max(0, Number(e.target.value) || 0))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="fin-amort"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Amortization (Years)
-            </label>
-            <input
-              id="fin-amort"
-              type="number"
-              min={5}
-              max={45}
-              value={state.permAmortYrs}
-              onChange={(e) => onUpdateState('permAmortYrs', Number(e.target.value))}
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
+          <NumericField
+            id="fin-months"
+            label="Draw Duration (Months)"
+            value={state.constMonths}
+            min={3}
+            max={72}
+            step={1}
+            externalError={model.fieldErrors.constMonths}
+            onCommit={(next) => onUpdateState('constMonths', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-perm-rate"
+            label="Permanent Takeout Rate (%)"
+            value={state.permRatePct}
+            min={0}
+            max={20}
+            step={0.05}
+            externalError={model.fieldErrors.permRatePct}
+            onCommit={(next) => onUpdateState('permRatePct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
+          <NumericField
+            id="fin-amort"
+            label="Amortization (Years)"
+            value={state.permAmortYrs}
+            step={1}
+            externalError={model.fieldErrors.permAmortYrs}
+            onCommit={(next) => onUpdateState('permAmortYrs', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
           <NumericField
             id="fin-cap"
             label="Exit Valuation Cap Rate (%)"
@@ -258,26 +182,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             onCommit={(next) => onUpdateState('exitCapRatePct', next)}
             className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
           />
-          <div>
-            <label
-              htmlFor="fin-sale-cost"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Exit Sale Cost (%)
-            </label>
-            <input
-              id="fin-sale-cost"
-              type="number"
-              step={0.1}
-              min={0}
-              max={15}
-              value={state.exitSaleCostPct}
-              onChange={(e) =>
-                onUpdateState('exitSaleCostPct', Math.min(15, Math.max(0, Number(e.target.value) || 0)))
-              }
-              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
-            />
-          </div>
+          <NumericField
+            id="fin-sale-cost"
+            label="Exit Sale Cost (%)"
+            value={state.exitSaleCostPct}
+            min={0}
+            max={15}
+            step={0.1}
+            externalError={model.fieldErrors.exitSaleCostPct}
+            onCommit={(next) => onUpdateState('exitSaleCostPct', next)}
+            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+          />
         </div>
 
         <div className="mt-5 border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
@@ -288,13 +203,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="fin-senior-fee" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Senior Origination Fee (%)</label>
-              <input id="fin-senior-fee" type="number" min={0} step={0.01}
-                value={state.seniorOriginationFeePct ?? state.originationFeePct}
-                onChange={(e) => onUpdateState('seniorOriginationFeePct', Math.max(0, Number(e.target.value) || 0))}
-                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
-            </div>
+            <NumericField
+              id="fin-senior-fee"
+              label="Senior Origination Fee (%)"
+              value={state.seniorOriginationFeePct ?? state.originationFeePct}
+              min={0}
+              max={20}
+              step={0.01}
+              externalError={model.fieldErrors.seniorOriginationFeePct}
+              onCommit={(next) => onUpdateState('seniorOriginationFeePct', next)}
+              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+            />
             <div>
               <label htmlFor="fin-senior-fee-basis" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Senior Fee Calculation Basis</label>
               <select id="fin-senior-fee-basis" value={state.seniorOriginationFeeBasis ?? 'SENIOR_COMMITMENT'}
@@ -304,12 +223,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                 <option value="TOTAL_DEBT_COMMITMENTS">Senior + mezz / grant commitments</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="fin-mezz-fee" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Mezzanine Origination Fee (%)</label>
-              <input id="fin-mezz-fee" type="number" min={0} step={0.01} value={state.mezzOriginationFeePct ?? 0}
-                onChange={(e) => onUpdateState('mezzOriginationFeePct', Math.max(0, Number(e.target.value) || 0))}
-                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
-            </div>
+            <NumericField
+              id="fin-mezz-fee"
+              label="Mezzanine Origination Fee (%)"
+              value={state.mezzOriginationFeePct ?? 0}
+              min={0}
+              max={20}
+              step={0.01}
+              externalError={model.fieldErrors.mezzOriginationFeePct}
+              onCommit={(next) => onUpdateState('mezzOriginationFeePct', next)}
+              className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+            />
             <div>
               <label htmlFor="fin-mezz-fee-basis" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Mezz Fee Calculation Basis</label>
               <select id="fin-mezz-fee-basis" value={state.mezzOriginationFeeBasis ?? 'MEZZ_COMMITMENT'}
@@ -319,12 +243,17 @@ export const FinancingTab: React.FC<FinancingTabProps> = ({
                 <option value="TOTAL_DEBT_COMMITMENTS">Senior + mezz commitments</option>
               </select>
             </div>
-            {state.fundingMode === 'PUBLIC_BOND' && <div>
-              <label htmlFor="fin-bond-issuance" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Bond Issuance Costs (% of bond commitment)</label>
-              <input id="fin-bond-issuance" type="number" min={0} step={0.01} value={state.bondIssuanceCostPct ?? 0}
-                onChange={(e) => onUpdateState('bondIssuanceCostPct', Math.max(0, Number(e.target.value) || 0))}
-                className="w-full px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
-            </div>}
+            {state.fundingMode === 'PUBLIC_BOND' && <NumericField
+   id="fin-bond-issuance"
+   label="Bond Issuance Costs (% of bond commitment)"
+   value={state.bondIssuanceCostPct ?? 0}
+   min={0}
+   max={20}
+   step={0.01}
+   externalError={model.fieldErrors.bondIssuanceCostPct}
+   onCommit={(next) => onUpdateState('bondIssuanceCostPct', next)}
+   className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+ />}
             {state.fundingMode === 'PUBLIC_BOND' && <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-5">
               <input type="checkbox" checked={state.mezzOriginationFeeAppliesToGrant ?? false}
                 onChange={(e) => onUpdateState('mezzOriginationFeeAppliesToGrant', e.target.checked)} />
