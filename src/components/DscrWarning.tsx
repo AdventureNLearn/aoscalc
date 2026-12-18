@@ -5,7 +5,9 @@ export const DscrWarning: React.FC<{ model: ComputedProjectModel }> = ({ model }
   if (model.calculationBlocked) return null;
   const annual = model.annualPermanentDebtService;
   if (annual == null || annual <= 0) return null;
-  const year1 = model.year1Summary.noi / annual;
+  // Issues/Problems Found: Year 1 DSCR was calculated here in the component instead of in the engine.
+  // Fix/Solution Applied: Read year1DSCR from the model. (Batboy_Supreme)
+  const year1 = model.year1DSCR ?? 0;
   const year2 = model.year2DSCR;
   const low1 = year1 < 1;
   const low2 = year2 != null && year2 < 1;

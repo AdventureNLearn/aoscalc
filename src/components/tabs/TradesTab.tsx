@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { TRADES_MASTER_LIST } from '../../data/archetypes';
 import {
   ComputedProjectModel,
+  formatCurrencyCents,
   formatCurrencyFull,
   gatedAmount,
 } from '../../engine/calculator';
@@ -160,7 +161,9 @@ export const TradesTab: React.FC<TradesTabProps> = ({
                     {t.csiLabel}
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                    {money(t.adjustedCrewRateHr)}
+                    {/* Issues/Problems Found: The hourly crew rate was shown in whole dollars, dropping the cents shown before. */}
+                    {/* Fix/Solution Applied: Show the crew rate with two decimal places, and still a dash when the project is blocked. (Batboy_Supreme) */}
+                    {gatedAmount(model.calculationBlocked, model.blockingErrors, t.adjustedCrewRateHr, formatCurrencyCents)}
                   </td>
                   <td className="py-2 px-2 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     {t.productivityUnit}

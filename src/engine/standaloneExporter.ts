@@ -129,6 +129,7 @@ const TABS = [
 ];
 const fmtC = n => (n<0?'-$':'$') + (Math.abs(n)>=1e9?(Math.abs(n)/1e9).toFixed(2)+'B':Math.abs(n)>=1e6?(Math.abs(n)/1e6).toFixed(2)+'M':Math.round(Math.abs(n)).toLocaleString());
 const fmtF = n => (n<0?'-$':'$') + Math.round(Math.abs(n||0)).toLocaleString();
+const fmtCents = n => (n<0?'-$':'$') + Math.abs(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtN = (n,d=0) => Number(n||0).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function toggleTheme(){ const h=document.documentElement; h.dataset.theme = h.dataset.theme==='dark'?'light':'dark'; }
@@ -189,7 +190,7 @@ function calc(){
     seniorFee:M.seniorUsedForOriginationFee, tdc:M.totalDevelopmentCost, mDebt:M.monthlyPermanentDebtService, capexYr:M.annualCapExReserveTotal,
     drawSchedule:M.drawSchedule, preFinanceCost:M.preFinanceCost, permRate:M.effectivePermRatePct,
     blocked:M.calculationBlocked, blockingErrors:M.blockingErrors || [],
-    m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y2DSCR:M.year2DSCR,
+    m24:m24, y1NOI:M.year1Summary.noi, y2NOI:M.year2Summary.noi, y1DSCR:M.year1DSCR, y2DSCR:M.year2DSCR,
     annDebt:M.annualPermanentDebtService, stormCFS:M.peakStormwaterCFS,
     belowGradeExcavationCY:M.belowGradeExcavationCY, awardedBidsTotal:M.awardedBidsTotal,
     awardedBidsVariance:M.awardedBidsVariance, basisMode:M.markupBasisMode, ownerRes:M.ownerReserve
@@ -333,13 +334,15 @@ function render(){
     </div></div>
     <div class="panel"><div class="panel-h">All Trades Master Matrix (Local Labor Adjusted: \${M.effLabor.toFixed(2)}x)</div>
     <div class="twrap"><table><thead><tr><th>Code</th><th>Trade</th><th>CSI</th><th class="num">Crew $/Hr</th><th class="num">Warranty</th></tr></thead><tbody>
-    \${DATA.trades.map(t=>\`<tr><td>\${t.tradeCode}</td><td>\${t.tradeName}</td><td>\${t.csiLabel}</td><td class="num">\${fmtF(t.baseCrewRateHr*M.effLabor)}/hr</td><td class="num">\${t.warrantyYears} yrs</td></tr>\`).join('')}
+    \${DATA.trades.map(t=>\`<tr><td>\${t.tradeCode}</td><td>\${t.tradeName}</td><td>\${t.csiLabel}</td><td class="num">\${fmtCents(t.baseCrewRateHr*M.effLabor)}/hr</td><td class="num">\${t.warrantyYears} yrs</td></tr>\`).join('')}
     </tbody></table></div></div>\`;
   }
   // Issues/Problems Found: The offline page did not warn when debt service coverage was below 1.0.
   // Fix/Solution Applied: Show the same non-blocking warning the app shows. The ratio is unchanged. (Batboy_Supreme)
   if (M.annDebt != null && M.annDebt > 0) {
-    var year1Cover = M.y1NOI / M.annDebt;
+    // Issues/Problems Found: The offline page worked out year 1 DSCR itself.
+    // Fix/Solution Applied: Use the year1DSCR the engine now reports. (Batboy_Supreme)
+    var year1Cover = M.y1DSCR;
     var lowYear1 = year1Cover < 1;
     var lowYear2 = M.y2DSCR != null && M.y2DSCR < 1;
     if (lowYear1 || lowYear2) {
