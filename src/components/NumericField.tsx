@@ -14,6 +14,26 @@ interface NumericFieldProps {
   externalError?: string;
 }
 
+// Issues/Problems Found: The rule that decides whether typed text is committed lived inside the input handler, so it could not be tested without a browser.
+// Fix/Solution Applied: Moved the same checks, in the same order and with the same messages, into evaluateNumericInput. The field calls it and behaves exactly as before. (Batboy_Supreme)
+export function evaluateNumericInput(
+  raw: string,
+  bounds: { min?: number; max?: number; exclusiveMin?: number }
+): { ok: true; value: number } | { ok: false; message: string } {
+  const parsed = parseDecimal(raw);
+  if (!parsed.ok) return { ok: false, message: parsed.message };
+  if (bounds.exclusiveMin !== undefined && parsed.value <= bounds.exclusiveMin) {
+    return { ok: false, message: 'Must be greater than 0.' };
+  }
+  if (bounds.min !== undefined && parsed.value < bounds.min) {
+    return { ok: false, message: `Must be at least ${bounds.min}.` };
+  }
+  if (bounds.max !== undefined && parsed.value > bounds.max) {
+    return { ok: false, message: `Must be at most ${bounds.max}.` };
+  }
+  return { ok: true, value: parsed.value };
+}
+
 // Issues/Problems Found: Number boxes turned blank or letter input into 0, and a 0% cap rate was rewritten to 6%.
 // Fix/Solution Applied: Keep the typed text, show an inline error, and only commit a real number. (Batboy_Supreme)
 export const NumericField: React.FC<NumericFieldProps> = ({
@@ -53,25 +73,13 @@ export const NumericField: React.FC<NumericFieldProps> = ({
         onChange={(e) => {
           const raw = e.target.value;
           setText(raw);
-          const parsed = parseDecimal(raw);
-          if (!parsed.ok) {
-            setError(parsed.message);
-            return;
-          }
-          if (exclusiveMin !== undefined && parsed.value <= exclusiveMin) {
-            setError('Must be greater than 0.');
-            return;
-          }
-          if (min !== undefined && parsed.value < min) {
-            setError(`Must be at least ${min}.`);
-            return;
-          }
-          if (max !== undefined && parsed.value > max) {
-            setError(`Must be at most ${max}.`);
+          const result = evaluateNumericInput(raw, { min, max, exclusiveMin });
+          if (!result.ok) {
+            setError(result.message);
             return;
           }
           setError(null);
-          onCommit(parsed.value);
+          onCommit(result.value);
         }}
         className={`${className ?? ''} ${shown ? 'border-red-500 dark:border-red-400' : ''}`}
       />
