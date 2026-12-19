@@ -1,23 +1,55 @@
-```markdown
-# Contributing to AOS Calc (`AdventureNLearn/aoscals`)
+# Contributing to AOS Calc
 
-Contributions are welcome—especially US regional cost/AHJ data, additional facility archetypes, compliance cross-references, bug reports, and engine test cases.
+Contributions are welcome, including documentation, usability improvements, carefully sourced regional data, and calculation fixes. Please keep changes focused and explain the evidence and assumptions behind them.
 
-## Core Engineering Rules
-1. **Keep Math in `src/engine/`:** All cost, markup, tax, financing, and engineering calculations belong in pure TypeScript modules under `src/engine/`. Do not place calculation logic inside React UI components.
-2. **Preserve Canonical Contracts:** Do not rename or break existing keys in `ProjectState` (`src/types/project.ts`) or `ComputedProjectModel` (`src/engine/calculator.ts`). Add new fields as additive, backward-compatible properties.
-3. **One Engine, Modular Data:** Extend sectors/archetypes in `src/data/archetypes.ts`, jurisdictions in `src/data/jurisdictions.ts`, AHJ profiles in `src/data/localAhjProfiles.ts`, and code standards in `src/data/complianceLibrary.ts`. Do not duplicate calculator logic per sector.
-4. **No Silent Rounding Drift or Double-Counts:**
-   - Division 01 (`d01`) is excluded from `directTradeSubtotal` (`d02`–`d40` normalize to 100%) because General Conditions is calculated once via `gcConditionsPct`.
-   - Use `roundCents` on subtotals so displayed tables reconcile to the exact cent.
-5. **Data Honesty:** Never label default numbers as live market or vendor pricing. Keep all defaults editable and framed as baseline conceptual benchmarks.
-6. **Keep UI Edits Scoped:** `IntakeTab.tsx`, `ComplianceTab.tsx`, `DesignBlueprintsTab.tsx`, and `App.tsx` are large files—prefer small, focused diffs or extracted subcomponents.
+## Before You Start
 
-## Pull Request Checklist
-- [ ] Engine or AHJ changes include unit/regression tests in `src/engine/calculator.test.ts`.
-- [ ] All tests, TypeScript compilation, and linting pass cleanly.
-- [ ] No API keys, `.env` files, personal details, local paths, or proprietary rate sheets are included.
-- [ ] Update `llms.txt` (and `public/llms.txt`) if `ProjectState`, `ComputedProjectModel`, or the markup waterfall changes.
+- For a bug, use the **Bug report** issue form and include enough non-sensitive context to reproduce it.
+- For new or corrected cost, jurisdiction, compliance, archetype, or model information, use the **Data or model proposal** form. Include sources and applicability details.
+- For a substantial behavior change, especially one affecting formulas, financing, engineering, or compliance, open an issue first to discuss the scope and evidence before investing in implementation.
+- Small documentation, presentation, or UI improvements can usually go straight to a pull request.
 
-## Opening an Issue
-Include the active sector/archetype, state/AHJ selection, relevant inputs, expected math, and actual output so issues can be turned directly into regression tests.
+## Contribution Risk and Evidence
+
+The review effort should match the effect of a change:
+
+- **Documentation, presentation, and UI:** Describe the user-visible change and check the affected screen or documentation. Keep UI-only work free of calculation logic.
+- **Static data and archetype updates:** Cite the source, publication or effective date when available, geographic and project applicability, units, and any known limitations. State whether the source permits redistribution. Keep default values framed as editable conceptual baselines, not live pricing.
+- **Formulas, financing, engineering, or compliance behavior:** Explain the assumptions, units, and calculation or rule being changed. Cite authoritative references where applicable, add focused regression tests, and include an independent check such as a hand calculation, published worked example, or second source. Identify uncertainty; a passing test alone does not establish professional or code-compliance validity.
+
+If evidence is incomplete or conflicting, describe that plainly rather than presenting an estimate or interpretation as authoritative.
+
+## Engineering Guidelines
+
+1. Keep cost, markup, tax, financing, and engineering calculations in pure TypeScript modules under `src/engine/`, not in React components.
+2. Preserve canonical `ProjectState` and `ComputedProjectModel` contracts. Prefer additive, backward-compatible properties over renaming or removing existing keys.
+3. Keep one calculation engine for all sectors. Extend the modular tables in `src/data/` rather than duplicating calculator logic.
+4. Preserve reconciliation behavior: Division 01 (`d01`) is excluded from the direct-trade subtotal (`d02`–`d40`) because General Conditions is calculated once via `gcConditionsPct`; use `roundCents` for subtotals that must reconcile to the cent.
+5. Keep defaults editable and clearly identified as conceptual benchmarks. Do not describe them as live market or vendor pricing.
+6. Keep UI edits focused. `IntakeTab.tsx`, `ComplianceTab.tsx`, `DesignBlueprintsTab.tsx`, and `App.tsx` are large files; consider a small extracted component when that makes a focused change clearer.
+
+## Local Checks
+
+Use Node.js 20.19+ or 22.12+. Install dependencies with `npm install --legacy-peer-deps`, then run the checks relevant to the change:
+
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+For UI changes, also run `npm run dev` and check the affected flow in a browser. If a check cannot be run, say which one and why in the pull request.
+
+## Pull Requests
+
+- Keep each pull request focused and summarize the problem, change, and any user-visible effect.
+- For data changes, provide source links, dates, units, applicability, redistribution terms, and uncertainty.
+- For calculation, financing, engineering, or compliance changes, include the independent validation and regression tests described above.
+- Report the checks you ran and their results. Update `llms.txt` and `public/llms.txt` if `ProjectState`, `ComputedProjectModel`, or the markup waterfall changes.
+- Confirm that the change contains no secrets, `.env` files, private customer or project information, personal details, or proprietary/non-redistributable rate sheets. Use synthetic examples when reproduction details are needed.
+
+## Privacy
+
+Do not include credentials, personal information, private project documents or inputs, customer data, or non-redistributable source material in issues, pull requests, tests, or commits. Redact or replace real project details with synthetic values. The `.env.example` file is safe to share; local `.env` files are not.
+
+Contributions are reviewed on their merits; submitting a pull request does not guarantee that it will be merged.
