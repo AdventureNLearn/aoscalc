@@ -288,6 +288,7 @@ export interface ComputedProjectModel {
   twoYearCumulativeNOI: number;
   breakevenMonth: number | null;
   stabilizedYieldOnCostPct: number;
+  year1DSCR: number | null;
   year2DSCR: number | null;
   hasDebtService: boolean;
   impliedStabilizedValue: number | null;
@@ -1304,6 +1305,14 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
   const year1Summary = sumYear(months24.slice(0, 12));
   const year2Summary = sumYear(months24.slice(12, 24));
   const twoYearCumulativeNOI = sumMoney([year1Summary.noi, year2Summary.noi]);
+  // Issues/Problems Found: Year 1 DSCR was worked out inside the warning component instead of in the engine, so the model did not expose it.
+  // Fix/Solution Applied: Compute year1DSCR here the same way as year2DSCR: empty when there is no permanent debt service figure, 0 when debt service is 0. (Batboy_Supreme)
+  const year1DSCR =
+    annualPermanentDebtService == null
+      ? null
+      : annualPermanentDebtService > 0
+        ? year1Summary.noi / annualPermanentDebtService
+        : 0;
 
   // Issues/Problems Found: Breakeven was the first month with a positive cash flow, even when the project was still behind on a cumulative basis.
   // Fix/Solution Applied: Breakeven is the first month whose cumulative cash flow is no longer negative. (Batboy_Supreme)
@@ -1513,6 +1522,7 @@ export function calculateProjectModel(state: ProjectState): ComputedProjectModel
     twoYearCumulativeNOI,
     breakevenMonth,
     stabilizedYieldOnCostPct,
+    year1DSCR,
     year2DSCR,
     hasDebtService,
     impliedStabilizedValue,
@@ -1600,6 +1610,14 @@ export function formatCurrencyFull(value: number): string {
   if (!Number.isFinite(value)) return '$0';
   const sign = value < 0 ? '-' : '';
   return `${sign}$${Math.round(Math.abs(value)).toLocaleString('en-US')}`;
+}
+
+// Issues/Problems Found: Hourly crew rates were rounded to whole dollars, so cents were lost.
+// Fix/Solution Applied: A money format with two decimal places for small unit rates. (Batboy_Supreme)
+export function formatCurrencyCents(value: number): string {
+  if (!Number.isFinite(value)) return '$0.00';
+  const sign = value < 0 ? '-' : '';
+  return `${sign}$${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function formatArea(sf: number, system: 'Imperial' | 'Metric'): string {

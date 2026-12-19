@@ -50,6 +50,7 @@
    - Interest is calculated on each facility's opening balance, capitalized at month-end, and new end-of-month principal draws begin accruing in the following month.
    - Capitalized interest increases ending loan balances beyond original principal commitments and is not a new cash draw or a second project-cost draw.
    - Permanent senior debt service is calculated from the senior ending balance including capitalized interest; private mezzanine remains interest-only on its ending balance.
+   - `year1DSCR` and `year2DSCR` (`number | null`) are `year1Summary.noi` and `year2Summary.noi` divided by `annualPermanentDebtService`; `null` when permanent debt service is not computable (invalid amortization), `0` when there is no debt service. `year1DSCR` is an additive field.
    - `PRIVATE_LOAN` accrues senior + mezzanine interest; `PUBLIC_BOND` treats `mezzOrGrantAmount` as a 0% grant and does not accrue mezzanine interest. Public bonds also set `stateSalesTaxAllowance = 0`.
 6. **Civil-Only Guard:** When `totalBuildingGSF === 0`, building-only metrics (`buildingHeightFt`, `fireFlowGPM`, `sprinklerHeadsCount`, `elevatorsCount`, `belowGradeExcavationCY`) return `0`.
 7. **Compliance Default:** Unreviewed items in `complianceAuditStatus` default to `'In Review'` (not `'Compliant'`).
