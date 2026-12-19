@@ -7,6 +7,7 @@ A deterministic, multi-sector US construction estimating, conceptual engineering
 - **Live App (AI Studio):** https://aoscalc.ai.studio
 - **Live App (Grok Build):** https://aoscalc.grok.me
 - **Agent / Workflow Index:** [`llms.txt`](./llms.txt)
+- **Product Roadmap:** [`docs/LOOKING_AHEAD.md`](./docs/LOOKING_AHEAD.md)
 
 ## What It Does
 
